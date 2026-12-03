@@ -88,20 +88,20 @@ export function LoginPage({
     <main className="grid min-h-screen bg-background lg:grid-cols-2">
       <aside className="hidden flex-col justify-between bg-primary p-10 text-primary-foreground lg:flex">
         <a className="flex items-center gap-2 font-heading text-sm" href="/" aria-label="Farmbridge home">
-          <span className="flex size-7 items-center justify-center bg-primary-foreground text-xs text-primary" aria-hidden="true">
+          <span className="flex size-7 items-center justify-center bg-primary-foreground text-sm text-primary" aria-hidden="true">
             F
           </span>
           <span>farmbridge</span>
         </a>
         <div className="grid max-w-md gap-4">
-          <p className="text-[10px] font-medium tracking-widest opacity-70">COCOA PROCUREMENT</p>
+          <p className="text-xs font-medium tracking-widest opacity-70">COCOA PROCUREMENT</p>
           <h1 className="font-heading text-4xl/tight">Good work starts with a fair price.</h1>
           <p className="text-sm/relaxed opacity-80">
             Publish the day’s Cocoa base price and give every farmer a clear
             place to begin.
           </p>
         </div>
-        <div className="flex items-center gap-6 text-xs">
+        <div className="flex items-center gap-6 text-sm">
           <div className="grid gap-1">
             <strong className="font-heading text-lg">01</strong>
             <span className="opacity-70">Daily price</span>
@@ -121,12 +121,12 @@ export function LoginPage({
         <Card className="w-full max-w-sm">
           <CardHeader>
             <div className="mb-4 flex items-center gap-2 font-heading text-sm lg:hidden">
-              <span className="flex size-7 items-center justify-center bg-primary text-xs text-primary-foreground" aria-hidden="true">
+              <span className="flex size-7 items-center justify-center bg-primary text-sm text-primary-foreground" aria-hidden="true">
                 F
               </span>
               <span>farmbridge</span>
             </div>
-            <p className="text-[10px] font-medium tracking-widest text-muted-foreground">ADMIN ACCESS</p>
+            <p className="text-xs font-medium tracking-widest text-muted-foreground">ADMIN ACCESS</p>
             <CardTitle className="text-xl">{otpSent ? 'Check your phone.' : 'Welcome back.'}</CardTitle>
             <CardDescription>
               {otpSent
@@ -152,7 +152,7 @@ export function LoginPage({
                     ))}
                   </InputOTPGroup>
                 </InputOTP>
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-xs text-muted-foreground">
                   Local development codes are printed in the API terminal.
                 </p>
                 <Button type="submit" disabled={busy}>
@@ -183,7 +183,7 @@ export function LoginPage({
                   placeholder="+919491234567"
                   required
                 />
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-xs text-muted-foreground">
                   Use the phone number authorized for the administrator account.
                 </p>
                 <Button type="submit" disabled={busy}>
@@ -204,7 +204,7 @@ export function LoginPage({
             ) : null}
           </CardContent>
           <CardFooter>
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               Access is limited to the server-authorized administrator phone.
             </p>
           </CardFooter>

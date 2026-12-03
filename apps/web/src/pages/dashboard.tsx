@@ -1,6 +1,8 @@
 import { CaretDownIcon } from '@phosphor-icons/react'
 import { keepPreviousData, queryOptions, useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
+
 import {
   AlertDialog,
   AlertDialogAction,
@@ -62,10 +64,14 @@ import { apiRequest, getErrorMessage } from '@/lib/api'
 import { queryKeys } from '@/lib/queries'
 import {
   formatDateForIndia,
+  formatExpiry,
   formatPrice,
   formatSubmittedAt,
+  greetingForIndia,
   indianDateToIso,
 } from '@/lib/format'
+import { toastSuccess } from '@/lib/toast'
+import { useNow } from '@/lib/use-now'
 
 type DailyPrice = {
   businessDate: string
@@ -83,6 +89,7 @@ type OfferFilter = 'open' | 'pending' | 'invalid_needs_revision'
 
 type AdminOffer = {
   id: string
+  farmerUserId: string
   farmerPhoneNumber: string | null
   farmerName: string | null
   farmerVillage: string | null
@@ -105,6 +112,7 @@ type AdminOffer = {
 
 type AdminDeal = {
   id: string
+  farmerUserId: string
   farmerPhoneNumber: string | null
   farmerName: string | null
   farmerVillage: string | null
@@ -127,6 +135,7 @@ type AdminDeal = {
 
 type FarmerDetails = Pick<
   AdminOffer,
+  | 'farmerUserId'
   | 'farmerPhoneNumber'
   | 'farmerName'
   | 'farmerVillage'
@@ -147,16 +156,22 @@ function FarmerCell({ farmer }: { farmer: FarmerDetails }) {
       : null
   return (
     <div className="min-w-44">
-      <span className="font-medium">{farmer.farmerName ?? farmer.farmerPhoneNumber ?? 'Unknown farmer'}</span>
+      <Link
+        to="/farmers/$farmerId"
+        params={{ farmerId: farmer.farmerUserId }}
+        className="font-medium underline-offset-4 hover:underline"
+      >
+        {farmerLabel(farmer, 'Unknown farmer')}
+      </Link>
       {farmer.farmerName && farmer.farmerPhoneNumber ? (
-        <span className="block text-[10px] text-muted-foreground tabular-nums">{farmer.farmerPhoneNumber}</span>
+        <span className="block text-xs text-muted-foreground tabular-nums">{farmer.farmerPhoneNumber}</span>
       ) : null}
       {place ? (
-        <span className="block text-[10px] text-muted-foreground">{place}</span>
+        <span className="block text-xs text-muted-foreground">{place}</span>
       ) : (
-        <span className="block text-[10px] text-muted-foreground">Farm details not provided</span>
+        <span className="block text-xs text-muted-foreground">Farm details not provided</span>
       )}
-      {farm ? <span className="block text-[10px] text-muted-foreground tabular-nums">{farm}</span> : null}
+      {farm ? <span className="block text-xs text-muted-foreground tabular-nums">{farm}</span> : null}
     </div>
   )
 }
@@ -343,8 +358,8 @@ export const defaultOfferQueueQueryOptions = offerQueueQueryOptions('open', {})
 export function DashboardPage() {
   const queryClient = useQueryClient()
   const { session } = useAdminAuth()
+  const now = useNow()
   const [error, setError] = useState<string | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
   const [priceInput, setPriceInput] = useState('')
   const [priceInputSeeded, setPriceInputSeeded] = useState(false)
   const [priceUnit, setPriceUnit] = useState<PriceUnit>('kg')
@@ -387,8 +402,7 @@ export function DashboardPage() {
   const dealsQuery = useQuery(dealsQueryOptions)
   const deals = dealsQuery.data?.deals ?? []
 
-  const loadError = todayQuery.error ?? dealsQuery.error
-  const pageError = error ?? (loadError ? getErrorMessage(loadError) : null)
+  const priceError = error ?? (todayQuery.error ? getErrorMessage(todayQuery.error) : null)
 
   /** Marks data stale and waits for any on-screen queries to refetch. */
   function invalidate(...keys: QueryKey[]) {
@@ -449,7 +463,7 @@ export function DashboardPage() {
     try {
       await pickupMutation.mutateAsync({ dealId: deal.id, pickupScheduledOn })
       setPickupEditingDealId(null)
-      setNotice('Pickup date saved and shown in the farmer’s quote history.')
+      toastSuccess('Pickup date saved and shown in the farmer’s quote history.')
     } catch (requestError) {
       setDealError(getErrorMessage(requestError))
     }
@@ -490,7 +504,7 @@ export function DashboardPage() {
         quantityUnit: collectionForm.quantityUnit,
       })
       setCollectionEditingDealId(null)
-      setNotice('Collection recorded and shown in the farmer’s quote history.')
+      toastSuccess('Collection recorded and shown in the farmer’s quote history.')
     } catch (requestError) {
       setDealError(getErrorMessage(requestError))
     }
@@ -501,7 +515,7 @@ export function DashboardPage() {
     try {
       await acceptMutation.mutateAsync(offer)
       setAcceptingOffer(null)
-      setNotice('Quote accepted and deal created with the submitted terms.')
+      toastSuccess('Quote accepted and deal created with the submitted terms.')
     } catch (requestError) {
       setDecisionError(getErrorMessage(requestError))
       // The offers list has refetched by now (onError waits for it). Show the latest terms in
@@ -524,7 +538,7 @@ export function DashboardPage() {
     try {
       await rejectMutation.mutateAsync({ offerId: offer.id, reason })
       setRejectingOffer(null)
-      setNotice('Quote rejected and the reason recorded.')
+      toastSuccess('Quote rejected and the reason recorded.')
     } catch (requestError) {
       setDecisionError(getErrorMessage(requestError))
     }
@@ -534,7 +548,6 @@ export function DashboardPage() {
   function reviewPrice(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setError(null)
-    setNotice(null)
 
     const basePrice = priceInput.trim()
     if (!pricePatterns[priceUnit].test(basePrice)) {
@@ -560,7 +573,7 @@ export function DashboardPage() {
       await publishMutation.mutateAsync({ priceUnit: confirmation.priceUnit, basePrice: confirmation.basePrice })
       setConfirmingPrice(null)
       setPriceInput(priceInputFor(queryClient.getQueryData<TodayPrice>(queryKeys.todayPrice), priceUnit))
-      setNotice('Today’s Cocoa price is published.')
+      toastSuccess('Today’s Cocoa price is published.')
     } catch (requestError) {
       setPriceConfirmError(getErrorMessage(requestError))
     }
@@ -597,9 +610,8 @@ export function DashboardPage() {
         <section className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-8">
           <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
             <div className="grid gap-1">
-              <p className="text-[10px] font-medium tracking-widest text-muted-foreground">PROCUREMENT · COCOA</p>
-              <h1 className="font-heading text-2xl">Good morning.</h1>
-              <p className="text-xs text-muted-foreground">
+              <h1 className="font-heading text-2xl">{greetingForIndia(now)}</h1>
+              <p className="text-sm text-muted-foreground">
                 Set the price farmers will see before they submit today’s quotes.
               </p>
             </div>
@@ -611,7 +623,6 @@ export function DashboardPage() {
           <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1.65fr)_minmax(260px,0.85fr)]">
             <Card>
               <CardHeader>
-                <p className="text-[10px] font-medium tracking-widest text-muted-foreground">DAILY BASE PRICE</p>
                 <CardTitle className="text-lg">Today’s Cocoa price</CardTitle>
               </CardHeader>
               <CardContent className="grid gap-5">
@@ -629,7 +640,7 @@ export function DashboardPage() {
                   )}
                 </div>
 
-                <p className="text-xs/relaxed text-muted-foreground">
+                <p className="text-sm/relaxed text-muted-foreground">
                   Enter the daily base price per kg or per quintal (1 quintal = 100 kg).
                   The API stores the per-kg price used by the farmer app and quote checks.
                 </p>
@@ -674,7 +685,7 @@ export function DashboardPage() {
                       <InputGroupText>per {priceUnit === 'kg' ? 'kg' : 'quintal'}</InputGroupText>
                     </InputGroupAddon>
                   </InputGroup>
-                  <p id="price-help" className="text-[11px] text-muted-foreground">
+                  <p id="price-help" className="text-xs text-muted-foreground">
                     {priceUnit === 'kg' ? 'Up to four decimal places.' : 'Up to two decimal places.'} Publishing again updates today’s
                     price and records a revision.
                   </p>
@@ -683,14 +694,9 @@ export function DashboardPage() {
                   </Button>
                 </form>
 
-                {pageError ? (
+                {priceError ? (
                   <Alert variant="destructive" role="alert">
-                    <AlertDescription>{pageError}</AlertDescription>
-                  </Alert>
-                ) : null}
-                {notice ? (
-                  <Alert role="status">
-                    <AlertDescription>{notice}</AlertDescription>
+                    <AlertDescription>{priceError}</AlertDescription>
                   </Alert>
                 ) : null}
               </CardContent>
@@ -699,11 +705,10 @@ export function DashboardPage() {
             <aside className="grid gap-6">
               <Card>
                 <CardHeader>
-                  <p className="text-[10px] font-medium tracking-widest text-muted-foreground">PRICE RULE</p>
                   <CardTitle>Farmers see the per‑kg equivalent</CardTitle>
                 </CardHeader>
                 <CardContent>
-                  <p className="text-xs/relaxed text-muted-foreground">
+                  <p className="text-sm/relaxed text-muted-foreground">
                     Farmer offers are entered per kg. The API compares each offer
                     against this quintal price converted to kg. A price increase
                     flags affected pending offers for revision.
@@ -712,9 +717,8 @@ export function DashboardPage() {
               </Card>
               <Card>
                 <CardHeader>
-                  <p className="text-[10px] font-medium tracking-widest text-muted-foreground">SIGNED IN AS ADMIN</p>
+                  <CardDescription>Signed in as admin</CardDescription>
                   <CardTitle className="tabular-nums">{session.user.phoneNumber ?? '—'}</CardTitle>
-                  <CardDescription>Phone verified</CardDescription>
                 </CardHeader>
               </Card>
             </aside>
@@ -722,7 +726,6 @@ export function DashboardPage() {
 
           <Card className="mt-6">
             <CardHeader>
-              <p className="text-[10px] font-medium tracking-widest text-muted-foreground">FARMER SUBMISSIONS</p>
               <CardTitle className="text-lg">Quote review queue</CardTitle>
               <CardDescription>
                 Review the details farmers submitted. The newest 100 matching quotes are shown.
@@ -752,7 +755,7 @@ export function DashboardPage() {
             <CardContent className="grid gap-4">
 
             <Collapsible className="border">
-              <CollapsibleTrigger className="flex w-full items-center justify-between px-3 py-2 text-left text-xs font-medium hover:bg-muted">
+              <CollapsibleTrigger className="flex w-full items-center justify-between px-3 py-2 text-left text-sm font-medium hover:bg-muted">
                 <span>
                   Filter by price, quantity, quality, or ready date
                   {activeFilterCount > 0 ? (
@@ -800,11 +803,11 @@ export function DashboardPage() {
             </Collapsible>
 
             {loadingOffers ? (
-              <div className="flex min-h-32 items-center justify-center border border-dashed text-xs text-muted-foreground">
+              <div className="flex min-h-32 items-center justify-center border border-dashed text-sm text-muted-foreground">
                 Loading submitted quotes…
               </div>
             ) : offerError ? (
-              <div className="flex min-h-32 items-center justify-center gap-3 border border-dashed text-xs text-destructive" role="alert">
+              <div className="flex min-h-32 items-center justify-center gap-3 border border-dashed text-sm text-destructive" role="alert">
                 <span>{offerError}</span>
                 {offerFilterError ? null : (
                   <Button size="xs" variant="outline" onClick={() => void offersQuery.refetch()}>
@@ -813,7 +816,7 @@ export function DashboardPage() {
                 )}
               </div>
             ) : offers.length === 0 ? (
-              <div className="flex min-h-32 items-center justify-center border border-dashed text-xs text-muted-foreground">
+              <div className="flex min-h-32 items-center justify-center border border-dashed text-sm text-muted-foreground">
                 No quotes in this view yet.
               </div>
             ) : (
@@ -838,67 +841,75 @@ export function DashboardPage() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {offers.map((offer) => (
-                    <TableRow key={offer.id}>
-                      <TableCell>
-                        <FarmerCell farmer={offer} />
-                      </TableCell>
-                      <TableCell className="text-right tabular-nums">
-                        <span className="font-medium">₹{offer.offeredPricePerKg}</span>
-                        <span className="block text-[10px] text-muted-foreground">
-                          Base ₹{formatPrice(offer.basePricePerKg)} / kg
-                        </span>
-                      </TableCell>
-                      <TableCell className="text-right tabular-nums">{offer.quantityQuintals} qtl</TableCell>
-                      <TableCell className="text-right tabular-nums">{offer.moisturePercent}%</TableCell>
-                      <TableCell className="text-right tabular-nums">{offer.beanCountPer100g}</TableCell>
-                      <TableCell>{formatDateForIndia(offer.readyOn)}</TableCell>
-                      <TableCell className="max-w-64 min-w-44 whitespace-normal">
-                        {offer.pickupLocation ?? <span className="text-muted-foreground">Not provided</span>}
-                      </TableCell>
-                      <TableCell>{formatSubmittedAt(offer.submittedAt)}</TableCell>
-                      <TableCell>
-                        {offer.status === 'pending' ? (
-                          <Badge variant="secondary">Pending review</Badge>
-                        ) : (
-                          <Badge variant="destructive">Needs revision</Badge>
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        <div
-                          className="flex flex-col items-stretch gap-1"
-                          title={offer.status !== 'pending' ? 'Only pending quotes can be accepted' : undefined}
-                        >
-                          <Button
-                            size="xs"
-                            disabled={deciding || offer.status !== 'pending'}
-                            onClick={() => {
-                              setDecisionError(null)
-                              setAcceptingOffer(offer)
-                            }}
+                  {offers.map((offer) => {
+                    const expiry = formatExpiry(offer.expiresAt, now)
+                    return (
+                      <TableRow key={offer.id}>
+                        <TableCell>
+                          <FarmerCell farmer={offer} />
+                        </TableCell>
+                        <TableCell className="text-right tabular-nums">
+                          <span className="font-medium">₹{offer.offeredPricePerKg}</span>
+                          <span className="block text-xs text-muted-foreground">
+                            Base ₹{formatPrice(offer.basePricePerKg)} / kg
+                          </span>
+                        </TableCell>
+                        <TableCell className="text-right tabular-nums">{offer.quantityQuintals} qtl</TableCell>
+                        <TableCell className="text-right tabular-nums">{offer.moisturePercent}%</TableCell>
+                        <TableCell className="text-right tabular-nums">{offer.beanCountPer100g}</TableCell>
+                        <TableCell>{formatDateForIndia(offer.readyOn)}</TableCell>
+                        <TableCell className="max-w-64 min-w-44 whitespace-normal">
+                          {offer.pickupLocation ?? <span className="text-muted-foreground">Not provided</span>}
+                        </TableCell>
+                        <TableCell>
+                          {formatSubmittedAt(offer.submittedAt)}
+                          <span className={`block text-xs ${expiry.urgent ? 'font-medium text-destructive' : 'text-muted-foreground'}`}>
+                            {expiry.label}
+                          </span>
+                        </TableCell>
+                        <TableCell>
+                          {offer.status === 'pending' ? (
+                            <Badge variant="secondary">Pending review</Badge>
+                          ) : (
+                            <Badge variant="destructive">Needs revision</Badge>
+                          )}
+                        </TableCell>
+                        <TableCell>
+                          <div
+                            className="flex flex-col items-stretch gap-1"
+                            title={offer.status !== 'pending' ? 'Only pending quotes can be accepted' : undefined}
                           >
-                            Accept & create deal
-                          </Button>
-                          <Button
-                            size="xs"
-                            variant="outline"
-                            disabled={deciding}
-                            onClick={() => {
-                              setDecisionError(null)
-                              setRejectReason('')
-                              setRejectingOffer(offer)
-                            }}
-                          >
-                            Reject
-                          </Button>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ))}
+                            <Button
+                              size="xs"
+                              disabled={deciding || offer.status !== 'pending'}
+                              onClick={() => {
+                                setDecisionError(null)
+                                setAcceptingOffer(offer)
+                              }}
+                            >
+                              Accept & create deal
+                            </Button>
+                            <Button
+                              size="xs"
+                              variant="outline"
+                              disabled={deciding}
+                              onClick={() => {
+                                setDecisionError(null)
+                                setRejectReason('')
+                                setRejectingOffer(offer)
+                              }}
+                            >
+                              Reject
+                            </Button>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    )
+                  })}
                 </TableBody>
               </Table>
             )}
-            <p className="text-xs text-muted-foreground">
+            <p className="text-sm text-muted-foreground">
               Quantity is shown in quintals for every farmer. Moisture and bean count are self-reported.
               Acceptance creates a deal and locks the submitted price, quantity, quality details, and ready date.
             </p>
@@ -933,7 +944,7 @@ export function DashboardPage() {
                       / {confirmingPrice.priceUnit === 'kg' ? 'kg' : 'quintal'}
                     </span>
                   </p>
-                  <dl className="grid grid-cols-2 gap-x-4 gap-y-1 bg-muted px-3 py-2 text-xs">
+                  <dl className="grid grid-cols-2 gap-x-4 gap-y-1 bg-muted px-3 py-2 text-sm">
                     <dt className="text-muted-foreground">Per quintal</dt>
                     <dd className="text-right tabular-nums">₹{confirmingPrice.perQuintal}</dd>
                     <dt className="text-muted-foreground">Per kg</dt>
@@ -962,7 +973,7 @@ export function DashboardPage() {
                     </Alert>
                   ) : null}
                   {priceConfirmError ? (
-                    <p className="text-xs text-destructive" role="alert">{priceConfirmError}</p>
+                    <p className="text-sm text-destructive" role="alert">{priceConfirmError}</p>
                   ) : null}
                   <AlertDialogFooter>
                     <AlertDialogCancel disabled={publishMutation.isPending}>Go back and edit</AlertDialogCancel>
@@ -996,7 +1007,7 @@ export function DashboardPage() {
                       even if the base price changes later.
                     </AlertDialogDescription>
                   </AlertDialogHeader>
-                  <dl className="grid grid-cols-2 gap-x-4 gap-y-1 bg-muted px-3 py-2 text-xs">
+                  <dl className="grid grid-cols-2 gap-x-4 gap-y-1 bg-muted px-3 py-2 text-sm">
                     <dt className="text-muted-foreground">Price</dt>
                     <dd className="text-right tabular-nums">₹{acceptingOffer.offeredPricePerKg} / kg</dd>
                     <dt className="text-muted-foreground">Quantity</dt>
@@ -1008,7 +1019,7 @@ export function DashboardPage() {
                     <dt className="text-muted-foreground">Ready date</dt>
                     <dd className="text-right tabular-nums">{formatDateForIndia(acceptingOffer.readyOn)}</dd>
                   </dl>
-                  {decisionError ? <p className="text-xs text-destructive" role="alert">{decisionError}</p> : null}
+                  {decisionError ? <p className="text-sm text-destructive" role="alert">{decisionError}</p> : null}
                   <AlertDialogFooter>
                     <AlertDialogCancel disabled={deciding}>Cancel</AlertDialogCancel>
                     <AlertDialogAction
@@ -1055,7 +1066,7 @@ export function DashboardPage() {
                       onChange={(event) => setRejectReason(event.target.value)}
                     />
                   </div>
-                  {decisionError ? <p className="text-xs text-destructive" role="alert">{decisionError}</p> : null}
+                  {decisionError ? <p className="text-sm text-destructive" role="alert">{decisionError}</p> : null}
                   <DialogFooter>
                     <DialogClose render={<Button type="button" variant="outline" disabled={deciding} />}>
                       Cancel
@@ -1071,17 +1082,28 @@ export function DashboardPage() {
 
           <Card className="mt-6">
             <CardHeader>
-              <p className="text-[10px] font-medium tracking-widest text-muted-foreground">ACCEPTED QUOTES</p>
               <CardTitle className="text-lg">Deals</CardTitle>
               <CardDescription>The newest 100 deals, with terms copied from the accepted quote.</CardDescription>
             </CardHeader>
             <CardContent>
               {dealsQuery.isPending ? (
-                <div className="flex min-h-32 items-center justify-center border border-dashed text-xs text-muted-foreground">
+                <div className="flex min-h-32 items-center justify-center border border-dashed text-sm text-muted-foreground">
                   Loading deals…
                 </div>
+              ) : dealsQuery.isError && !dealsQuery.data ? (
+                <div className="flex min-h-32 items-center justify-center gap-3 border border-dashed text-sm text-destructive" role="alert">
+                  <span>{getErrorMessage(dealsQuery.error)}</span>
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={dealsQuery.isFetching}
+                    onClick={() => void dealsQuery.refetch()}
+                  >
+                    Retry
+                  </Button>
+                </div>
               ) : deals.length === 0 ? (
-                <div className="flex min-h-32 items-center justify-center border border-dashed text-xs text-muted-foreground">
+                <div className="flex min-h-32 items-center justify-center border border-dashed text-sm text-muted-foreground">
                   No deals have been created yet.
                 </div>
               ) : (
@@ -1131,7 +1153,7 @@ export function DashboardPage() {
                             ) : (
                               <span className="text-muted-foreground">Not scheduled</span>
                             )}
-                            <span className="block text-[10px] text-muted-foreground">
+                            <span className="block text-xs text-muted-foreground">
                               Farmer ready: {formatDateForIndia(deal.readyOn)}
                             </span>
                           </TableCell>
@@ -1139,7 +1161,7 @@ export function DashboardPage() {
                             {deal.collectedOn && deal.collectedWeightQuintals ? (
                               <>
                                 {deal.collectedWeightQuintals} qtl
-                                <span className="block text-[10px] text-muted-foreground">
+                                <span className="block text-xs text-muted-foreground">
                                   On {formatDateForIndia(deal.collectedOn)}
                                 </span>
                               </>
@@ -1181,7 +1203,7 @@ export function DashboardPage() {
                 </Table>
               )}
               {dealError && !pickupEditingDealId && !collectionEditingDealId ? (
-                <p className="mt-3 text-xs text-destructive" role="alert">{dealError}</p>
+                <p className="mt-3 text-sm text-destructive" role="alert">{dealError}</p>
               ) : null}
             </CardContent>
           </Card>
@@ -1210,7 +1232,7 @@ export function DashboardPage() {
                       Set the date for the driver to collect cocoa from {farmerLabel(deal)}.
                     </DialogDescription>
                   </DialogHeader>
-                  <p className="bg-muted px-3 py-2 text-xs whitespace-pre-wrap">
+                  <p className="bg-muted px-3 py-2 text-sm whitespace-pre-wrap">
                     <strong>Pickup location:</strong> {deal.pickupLocation}
                   </p>
                   <div className="grid gap-2">
@@ -1222,7 +1244,7 @@ export function DashboardPage() {
                       onChange={(value) => setPickupInputs((current) => ({ ...current, [deal.id]: value }))}
                     />
                   </div>
-                  {dealError ? <p className="text-xs text-destructive" role="alert">{dealError}</p> : null}
+                  {dealError ? <p className="text-sm text-destructive" role="alert">{dealError}</p> : null}
                   <DialogFooter>
                     <DialogClose render={<Button type="button" variant="outline" />}>Cancel</DialogClose>
                     <Button type="submit" disabled={pickupMutation.isPending}>
@@ -1258,7 +1280,7 @@ export function DashboardPage() {
                       Record the date the driver collected cocoa from {farmerLabel(deal)} and the weight on the scale.
                     </DialogDescription>
                   </DialogHeader>
-                  <p className="bg-muted px-3 py-2 text-xs">
+                  <p className="bg-muted px-3 py-2 text-sm">
                     <strong>Accepted quote quantity:</strong> {deal.quantityQuintals} quintals
                   </p>
                   <div className="grid gap-2">
@@ -1300,7 +1322,7 @@ export function DashboardPage() {
                       onChange={(event) => setCollectionForm((current) => ({ ...current, quantity: event.target.value }))}
                     />
                   </div>
-                  {dealError ? <p className="text-xs text-destructive" role="alert">{dealError}</p> : null}
+                  {dealError ? <p className="text-sm text-destructive" role="alert">{dealError}</p> : null}
                   <DialogFooter>
                     <DialogClose render={<Button type="button" variant="outline" />}>Cancel</DialogClose>
                     <Button type="submit" disabled={collectionMutation.isPending}>

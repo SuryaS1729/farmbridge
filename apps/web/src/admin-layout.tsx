@@ -5,10 +5,11 @@ import { ThemeToggle } from '@/components/theme-toggle'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Toaster } from '@/components/ui/toast'
 import { useAdminAuth } from '@/lib/admin-auth'
 
 const navLinkClass =
-  'px-2.5 py-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground [&.active]:bg-muted [&.active]:font-medium [&.active]:text-foreground'
+  'px-2.5 py-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground [&.active]:bg-muted [&.active]:font-medium [&.active]:text-foreground'
 
 export function AdminLayout() {
   const { signOut, signingOut, signOutError } = useAdminAuth()
@@ -52,10 +53,12 @@ export function AdminLayout() {
 
       <Outlet />
 
-      <footer className="flex justify-between border-t bg-background px-4 py-3 text-[10px] tracking-widest text-muted-foreground sm:px-8">
-        <span>FARMBRIDGE ADMIN</span>
+      <footer className="flex justify-between border-t bg-background px-4 py-3 text-xs text-muted-foreground sm:px-8">
+        <span>Farmbridge admin</span>
         <span>Local development · Asia/Kolkata</span>
       </footer>
+
+      <Toaster />
     </main>
   )
 }

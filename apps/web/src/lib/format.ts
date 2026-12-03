@@ -37,3 +37,21 @@ export function indianDateToIso(value: string) {
     ? isoDate
     : null
 }
+
+export function greetingForIndia(now: number) {
+  const hour = Number(
+    new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', hourCycle: 'h23' }).format(now),
+  )
+  if (hour < 12) return 'Good morning.'
+  return hour < 17 ? 'Good afternoon.' : 'Good evening.'
+}
+
+/** Time left on a quote; `urgent` once under two hours remain. */
+export function formatExpiry(expiresAt: string, now: number) {
+  const minutes = Math.floor((new Date(expiresAt).getTime() - now) / 60_000)
+  if (minutes < 0) return { label: 'Expired', urgent: true }
+  if (minutes < 60) return { label: `Expires in ${Math.max(minutes, 1)}m`, urgent: true }
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return { label: `Expires in ${hours}h`, urgent: hours < 2 }
+  return { label: `Expires ${formatSubmittedAt(expiresAt)}`, urgent: false }
+}

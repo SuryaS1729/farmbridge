@@ -146,6 +146,7 @@ routes.get("/api/admin/offers", async (c) => {
     const rows = await db
       .select({
         id: offers.id,
+        farmerUserId: user.id,
         farmerPhoneNumber: user.phoneNumber,
         farmerName: farmerProfile.aadhaarName,
         farmerVillage: farmerProfile.village,
@@ -489,6 +490,7 @@ routes.get("/api/admin/deals", async (c) =>
       .select({
         id: deals.id,
         offerId: deals.offerId,
+        farmerUserId: user.id,
         farmerPhoneNumber: user.phoneNumber,
         farmerName: farmerProfile.aadhaarName,
         farmerVillage: farmerProfile.village,

@@ -103,9 +103,8 @@ export function FarmersPage() {
     <section className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-8">
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div className="grid gap-1">
-          <p className="text-[10px] font-medium tracking-widest text-muted-foreground">PROCUREMENT · COCOA</p>
           <h1 className="font-heading text-2xl">Farmers</h1>
-          <p className="text-xs text-muted-foreground">
+          <p className="text-sm text-muted-foreground">
             Everyone who has signed up in the farmer app, with their farm and pickup details.
           </p>
         </div>
@@ -124,7 +123,6 @@ export function FarmersPage() {
 
       <Card>
         <CardHeader>
-          <p className="text-[10px] font-medium tracking-widest text-muted-foreground">FARMER DIRECTORY</p>
           <CardTitle className="text-lg">All farmers</CardTitle>
           <CardDescription>
             Search by name, phone, village, mandal or address. The newest 500 sign-ups are shown.
@@ -165,7 +163,7 @@ export function FarmersPage() {
           </InputGroup>
 
           {loading ? (
-            <div className="flex min-h-32 items-center justify-center text-xs text-muted-foreground">
+            <div className="flex min-h-32 items-center justify-center text-sm text-muted-foreground">
               Loading farmers…
             </div>
           ) : error ? (
@@ -178,7 +176,7 @@ export function FarmersPage() {
               </AlertDescription>
             </Alert>
           ) : visibleFarmers.length === 0 ? (
-            <div className="flex min-h-32 items-center justify-center border border-dashed text-xs text-muted-foreground">
+            <div className="flex min-h-32 items-center justify-center border border-dashed text-sm text-muted-foreground">
               {farmers.length === 0 ? 'No farmers have signed up yet.' : 'No farmers match this search.'}
             </div>
           ) : (
@@ -205,7 +203,7 @@ export function FarmersPage() {
                         {farmer.aadhaarName ?? farmer.phoneNumber ?? 'Unknown farmer'}
                       </Link>
                       {farmer.aadhaarName && farmer.phoneNumber ? (
-                        <span className="block text-[10px] text-muted-foreground tabular-nums">
+                        <span className="block text-xs text-muted-foreground tabular-nums">
                           {farmer.phoneNumber}
                         </span>
                       ) : null}
@@ -217,7 +215,7 @@ export function FarmersPage() {
                       {farmer.village || farmer.mandal ? (
                         <>
                           {farmer.village ?? '—'}
-                          <span className="block text-[10px] text-muted-foreground">
+                          <span className="block text-xs text-muted-foreground">
                             {farmer.mandal ? `${farmer.mandal} mandal` : ''}
                           </span>
                         </>
@@ -229,7 +227,7 @@ export function FarmersPage() {
                       {farmer.farmSizeAcres ? (
                         <>
                           {formatPrice(farmer.farmSizeAcres)} ac
-                          <span className="block text-[10px] text-muted-foreground">
+                          <span className="block text-xs text-muted-foreground">
                             {farmer.cocoaTreeCount?.toLocaleString('en-IN') ?? '—'} trees
                           </span>
                         </>
@@ -240,12 +238,12 @@ export function FarmersPage() {
                     <TableCell className="max-w-72 min-w-52 whitespace-normal">
                       {farmer.defaultAddress ? (
                         <>
-                          <span className="text-[10px] font-medium tracking-wide text-muted-foreground">
+                          <span className="text-xs font-medium tracking-wide text-muted-foreground">
                             {farmer.defaultAddressLabel?.toUpperCase()}
                           </span>
                           <span className="block">{farmer.defaultAddress}</span>
                           {farmer.addressCount > 1 ? (
-                            <span className="block text-[10px] text-muted-foreground">
+                            <span className="block text-xs text-muted-foreground">
                               +{farmer.addressCount - 1} more saved
                             </span>
                           ) : null}
@@ -256,7 +254,7 @@ export function FarmersPage() {
                     </TableCell>
                     <TableCell className="text-right tabular-nums">
                       {farmer.quoteCount} · {farmer.dealCount}
-                      <span className="block text-[10px] text-muted-foreground">
+                      <span className="block text-xs text-muted-foreground">
                         {farmer.lastQuoteAt ? `Last ${formatSubmittedAt(farmer.lastQuoteAt)}` : 'No quotes yet'}
                       </span>
                     </TableCell>

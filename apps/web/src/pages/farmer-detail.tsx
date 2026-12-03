@@ -109,7 +109,7 @@ function formatPhone(phone: string | null) {
 
 function DetailRow({ label, value }: { label: string; value: React.ReactNode }) {
   return (
-    <div className="flex items-baseline justify-between gap-4 border-b py-2 text-xs last:border-b-0">
+    <div className="flex items-baseline justify-between gap-4 border-b py-2 text-sm last:border-b-0">
       <dt className="text-muted-foreground">{label}</dt>
       <dd className="text-right font-medium tabular-nums">{value}</dd>
     </div>
@@ -119,7 +119,7 @@ function DetailRow({ label, value }: { label: string; value: React.ReactNode }) 
 function Stat({ label, value }: { label: string; value: string }) {
   return (
     <div className="grid gap-1 border bg-background p-3">
-      <span className="text-[10px] font-medium tracking-widest text-muted-foreground">{label}</span>
+      <span className="text-sm text-muted-foreground">{label}</span>
       <span className="font-heading text-xl tabular-nums">{value}</span>
     </div>
   )
@@ -155,14 +155,14 @@ export function FarmerDetailPage() {
     <section className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-8">
       <Link
         to="/farmers"
-        className="mb-4 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+        className="mb-4 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
       >
         <ArrowLeftIcon className="size-3.5" aria-hidden />
         All farmers
       </Link>
 
       {loading ? (
-        <div className="flex min-h-40 items-center justify-center text-xs text-muted-foreground">
+        <div className="flex min-h-40 items-center justify-center text-sm text-muted-foreground">
           Loading farmer…
         </div>
       ) : error || !farmer ? (
@@ -178,11 +178,10 @@ export function FarmerDetailPage() {
         <>
           <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
             <div className="grid gap-1">
-              <p className="text-[10px] font-medium tracking-widest text-muted-foreground">FARMER · COCOA</p>
               <h1 className="font-heading text-2xl">
                 {farmer.aadhaarName ?? formatPhone(farmer.phoneNumber)}
               </h1>
-              <p className="text-xs text-muted-foreground tabular-nums">
+              <p className="text-sm text-muted-foreground tabular-nums">
                 {formatPhone(farmer.phoneNumber)}
                 {farmer.village ? ` · ${farmer.village}` : ''}
                 {farmer.mandal ? `, ${farmer.mandal} mandal` : ''}
@@ -201,16 +200,15 @@ export function FarmerDetailPage() {
           </div>
 
           <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-4">
-            <Stat label="QUOTES" value={String(quotes.length)} />
-            <Stat label="DEALS" value={String(dealCount)} />
-            <Stat label="COLLECTIONS" value={String(collectedCount)} />
-            <Stat label="COLLECTED · QTL" value={totalCollectedQuintals(quotes)} />
+            <Stat label="Quotes" value={String(quotes.length)} />
+            <Stat label="Deals" value={String(dealCount)} />
+            <Stat label="Collections" value={String(collectedCount)} />
+            <Stat label="Collected (qtl)" value={totalCollectedQuintals(quotes)} />
           </div>
 
           <div className="grid gap-6 lg:grid-cols-[1fr_1.4fr]">
             <Card>
               <CardHeader>
-                <p className="text-[10px] font-medium tracking-widest text-muted-foreground">ONBOARDING</p>
                 <CardTitle className="text-lg">Farm details</CardTitle>
                 <CardDescription>As entered by the farmer in the app.</CardDescription>
               </CardHeader>
@@ -234,7 +232,6 @@ export function FarmerDetailPage() {
 
             <Card>
               <CardHeader>
-                <p className="text-[10px] font-medium tracking-widest text-muted-foreground">PICKUP</p>
                 <CardTitle className="text-lg">Saved addresses</CardTitle>
                 <CardDescription>
                   The farmer picks one of these for each quote. The default is preselected in the app.
@@ -242,7 +239,7 @@ export function FarmerDetailPage() {
               </CardHeader>
               <CardContent>
                 {addresses.length === 0 ? (
-                  <div className="flex min-h-20 items-center justify-center border border-dashed text-xs text-muted-foreground">
+                  <div className="flex min-h-20 items-center justify-center border border-dashed text-sm text-muted-foreground">
                     No saved addresses yet.
                   </div>
                 ) : (
@@ -250,10 +247,10 @@ export function FarmerDetailPage() {
                     {addresses.map((address) => (
                       <li key={address.id} className="grid gap-1 border p-3">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-medium">{address.label}</span>
+                          <span className="text-sm font-medium">{address.label}</span>
                           {address.isDefault ? <Badge variant="outline">Default</Badge> : null}
                         </div>
-                        <p className="text-xs whitespace-pre-line text-muted-foreground">{address.address}</p>
+                        <p className="text-sm whitespace-pre-line text-muted-foreground">{address.address}</p>
                       </li>
                     ))}
                   </ul>
@@ -264,13 +261,12 @@ export function FarmerDetailPage() {
 
           <Card className="mt-6">
             <CardHeader>
-              <p className="text-[10px] font-medium tracking-widest text-muted-foreground">HISTORY</p>
               <CardTitle className="text-lg">Quotes and deals</CardTitle>
               <CardDescription>Newest first. The latest 200 quotes are shown.</CardDescription>
             </CardHeader>
             <CardContent>
               {quotes.length === 0 ? (
-                <div className="flex min-h-24 items-center justify-center border border-dashed text-xs text-muted-foreground">
+                <div className="flex min-h-24 items-center justify-center border border-dashed text-sm text-muted-foreground">
                   This farmer hasn’t submitted a quote yet.
                 </div>
               ) : (
@@ -295,7 +291,7 @@ export function FarmerDetailPage() {
                           <TableCell className="tabular-nums">{formatSubmittedAt(quote.submittedAt)}</TableCell>
                           <TableCell className="text-right tabular-nums">
                             <span className="font-medium">₹{quote.offeredPricePerKg}</span>
-                            <span className="block text-[10px] text-muted-foreground">
+                            <span className="block text-xs text-muted-foreground">
                               Base ₹{formatPrice(quote.basePricePerKg)}
                             </span>
                           </TableCell>
@@ -309,18 +305,18 @@ export function FarmerDetailPage() {
                             {quote.dealPickupLocation &&
                             quote.pickupLocation &&
                             quote.dealPickupLocation !== quote.pickupLocation ? (
-                              <span className="block text-[10px] text-muted-foreground">Changed after acceptance</span>
+                              <span className="block text-xs text-muted-foreground">Changed after acceptance</span>
                             ) : null}
                           </TableCell>
                           <TableCell>
                             <StatusBadge status={quote.status} />
                             {quote.status === 'rejected' && quote.rejectionReason ? (
-                              <span className="mt-1 block max-w-48 text-[10px] whitespace-normal text-muted-foreground">
+                              <span className="mt-1 block max-w-48 text-xs whitespace-normal text-muted-foreground">
                                 {quote.rejectionReason}
                               </span>
                             ) : null}
                           </TableCell>
-                          <TableCell className="text-[11px] whitespace-normal">
+                          <TableCell className="text-xs whitespace-normal">
                             {quote.dealId ? (
                               <div className="grid gap-0.5 tabular-nums">
                                 <span className="capitalize">{quote.dealStatus}</span>
