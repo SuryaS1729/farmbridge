@@ -1,4 +1,5 @@
 import { SignOutIcon } from '@phosphor-icons/react'
+import { useQuery } from '@tanstack/react-query'
 import { Link, Outlet } from '@tanstack/react-router'
 
 import { ThemeToggle } from '@/components/theme-toggle'
@@ -7,9 +8,25 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Toaster } from '@/components/ui/toast'
 import { useAdminAuth } from '@/lib/admin-auth'
+import { defaultOfferQueueQueryOptions } from '@/pages/quotes'
 
 const navLinkClass =
-  'px-2.5 py-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground [&.active]:bg-muted [&.active]:font-medium [&.active]:text-foreground'
+  'flex shrink-0 items-center gap-1.5 px-2.5 py-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground [&.active]:bg-muted [&.active]:font-medium [&.active]:text-foreground'
+
+/** How many quotes are waiting for a decision. Shares the Quotes page's data, which polls for new ones. */
+function PendingQuotesBadge() {
+  const { data } = useQuery(defaultOfferQueueQueryOptions)
+  const pending = data?.offers.filter((offer) => offer.status === 'pending').length ?? 0
+  if (!data || pending === 0) return null
+  // The API returns a limited number of quotes; "+" means there may be more than we counted.
+  const count = `${pending}${data.offers.length >= data.limit ? '+' : ''}`
+  return (
+    <Badge className="tabular-nums">
+      {count}
+      <span className="sr-only"> waiting for review</span>
+    </Badge>
+  )
+}
 
 export function AdminLayout() {
   const { signOut, signingOut, signOutError } = useAdminAuth()
@@ -17,28 +34,35 @@ export function AdminLayout() {
   return (
     <main className="flex min-h-screen flex-col bg-muted/40">
       <header className="sticky top-0 z-10 flex h-14 items-center justify-between gap-4 border-b bg-background px-4 sm:px-8">
-        <div className="flex items-center gap-6">
+        <div className="flex min-w-0 items-center gap-2 sm:gap-6">
           <Link to="/" className="flex items-center gap-2 font-heading text-sm" aria-label="Farmbridge home">
             <span className="flex size-7 items-center justify-center bg-primary text-xs text-primary-foreground" aria-hidden="true">
               F
             </span>
             <span className="hidden sm:inline">farmbridge</span>
           </Link>
-          <nav className="flex items-center gap-1" aria-label="Admin sections">
+          <nav className="flex min-w-0 items-center gap-1 overflow-x-auto" aria-label="Admin sections">
             <Link to="/" className={navLinkClass} activeOptions={{ exact: true }}>
-              Dashboard
+              Today
+            </Link>
+            <Link to="/quotes" className={navLinkClass}>
+              Quotes
+              <PendingQuotesBadge />
+            </Link>
+            <Link to="/deals" className={navLinkClass}>
+              Deals
             </Link>
             <Link to="/farmers" className={navLinkClass}>
               Farmers
             </Link>
           </nav>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           <Badge variant="outline" className="hidden sm:inline-flex">Administrator</Badge>
           <ThemeToggle />
           <Button variant="ghost" size="sm" onClick={() => void signOut()} disabled={signingOut}>
             <SignOutIcon data-icon="inline-start" aria-hidden />
-            Sign out
+            <span className="sr-only sm:not-sr-only">Sign out</span>
           </Button>
         </div>
       </header>

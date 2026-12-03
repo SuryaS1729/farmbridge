@@ -3,14 +3,11 @@ import { createRootRouteWithContext, createRoute, createRouter, Link } from '@ta
 
 import { AdminLayout } from '@/admin-layout'
 import { queryClient } from '@/lib/queries'
-import {
-  DashboardPage,
-  dealsQueryOptions,
-  defaultOfferQueueQueryOptions,
-  todayPriceQueryOptions,
-} from '@/pages/dashboard'
+import { DealsPage, dealsQueryOptions } from '@/pages/deals'
 import { FarmerDetailPage, farmerDetailQueryOptions } from '@/pages/farmer-detail'
 import { FarmersPage, farmersQueryOptions } from '@/pages/farmers'
+import { defaultOfferQueueQueryOptions, QuotesPage } from '@/pages/quotes'
+import { TodayPage, todayPriceQueryOptions } from '@/pages/today'
 
 /**
  * Waits for a loader's data but swallows failures: each page already shows its own
@@ -28,23 +25,30 @@ const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({
   notFoundComponent: () => (
     <section className="mx-auto grid w-full max-w-7xl flex-1 content-start gap-2 px-4 py-8 sm:px-8">
       <h1 className="font-heading text-2xl">Page not found.</h1>
-      <Link to="/" className="text-xs underline">Back to the dashboard</Link>
+      <Link to="/" className="text-sm underline">Back to Today</Link>
     </section>
   ),
 })
 
-const dashboardRoute = createRoute({
+const todayRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/',
-  component: DashboardPage,
-  loader: ({ context }) =>
-    prime(
-      Promise.all([
-        context.queryClient.ensureQueryData(todayPriceQueryOptions),
-        context.queryClient.ensureQueryData(defaultOfferQueueQueryOptions),
-        context.queryClient.ensureQueryData(dealsQueryOptions),
-      ]),
-    ),
+  component: TodayPage,
+  loader: ({ context }) => prime(context.queryClient.ensureQueryData(todayPriceQueryOptions)),
+})
+
+const quotesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/quotes',
+  component: QuotesPage,
+  loader: ({ context }) => prime(context.queryClient.ensureQueryData(defaultOfferQueueQueryOptions)),
+})
+
+const dealsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/deals',
+  component: DealsPage,
+  loader: ({ context }) => prime(context.queryClient.ensureQueryData(dealsQueryOptions)),
 })
 
 const farmersRoute = createRoute({
@@ -62,7 +66,7 @@ const farmerDetailRoute = createRoute({
     prime(context.queryClient.ensureQueryData(farmerDetailQueryOptions(params.farmerId))),
 })
 
-const routeTree = rootRoute.addChildren([dashboardRoute, farmersRoute, farmerDetailRoute])
+const routeTree = rootRoute.addChildren([todayRoute, quotesRoute, dealsRoute, farmersRoute, farmerDetailRoute])
 
 export const router = createRouter({
   routeTree,

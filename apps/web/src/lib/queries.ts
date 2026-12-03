@@ -1,4 +1,4 @@
-import { QueryClient } from '@tanstack/react-query'
+import { QueryClient, type QueryKey } from '@tanstack/react-query'
 
 export const queryClient = new QueryClient({
   defaultOptions: {
@@ -20,4 +20,9 @@ export const queryKeys = {
   offers: ['offers'] as const,
   offerQueue: (status: string, params: Record<string, string>) => ['offers', status, params] as const,
   deals: ['deals'] as const,
+}
+
+/** Marks data stale and waits for any on-screen queries to refetch. */
+export function invalidateQueries(...keys: QueryKey[]) {
+  return Promise.all(keys.map((queryKey) => queryClient.invalidateQueries({ queryKey })))
 }
