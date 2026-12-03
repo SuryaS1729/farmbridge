@@ -30,6 +30,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { InputField } from "@/components/ui/input-field";
+import { QuoteConfirmed } from "@/components/quote-confirmed";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { FORM_KEYBOARD_BOTTOM_OFFSET, FormKeyboardToolbar } from "@/components/ui/form-keyboard-toolbar";
 import { StepProgress } from "@/components/ui/step-progress";
@@ -666,7 +667,7 @@ export default function QuoteScreen() {
           </View>
         ) : null}
 
-        <View style={styles.header}>
+        {submitted ? null : <View style={styles.header}>
           {inForm && step !== REVIEW && !revising ? (
             <StepProgress step={step} total={3} fraction={stepFraction} />
           ) : (
@@ -678,20 +679,28 @@ export default function QuoteScreen() {
           {inForm && step > 0 && step < REVIEW ? null : (
             <ThemedText themeColor="textSecondary">{subtitle}</ThemedText>
           )}
-        </View>
+        </View>}
 
         {submitted ? (
-          <Card style={styles.formCard}>
-            <ThemedText>
-              {revisingId
-                ? "Your changes are saved. The buying team will see the new details when they review your quote."
-                : "You can follow it on your Home screen and in My quotes."}
-            </ThemedText>
+          <QuoteConfirmed
+            title={revisingId ? "Quote updated!" : "Quote raised!"}
+            message={
+              revisingId
+                ? "Your changes are saved. The buying team will see them when they review your quote today."
+                : "The buying team will review it today. You can follow it on Home and in My quotes."
+            }
+            rows={[
+              { label: "Quantity", value: quantityLabel },
+              { label: "Your price", value: `₹${fields.offeredPricePerKg} per kg` },
+              ...(hasEstimate ? [{ label: "Estimated value", value: formatRupees(estimatedTotal) }] : []),
+              ...(fields.readyOn ? [{ label: "Ready on", value: formatDateForIndia(fields.readyOn) }] : []),
+            ]}
+          >
             {/* dismissTo goes back to a My Quotes or Home already in the stack (e.g. a revise
                 started from My Quotes) instead of stacking a second copy on top. */}
             <Button label="View my quotes" variant="outline" onPress={() => router.dismissTo("/my-quotes")} />
             <Button label="Back to Home" onPress={() => router.dismissTo("/(farmer)/(tabs)")} />
-          </Card>
+          </QuoteConfirmed>
         ) : waitingForQuote || loadingPrice ? (
           <Card style={styles.formCard}>
             <ActivityIndicator />
