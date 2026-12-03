@@ -38,6 +38,21 @@ import { DetailRow, farmerDetailQueryOptions, formatPhone, StatusBadge } from '@
 
 const RECENT_QUOTE_COUNT = 5
 
+// The farmer reads these in the app, so they are full sentences in plain words.
+const commonRejectReasons = [
+  'Moisture is too high.',
+  'Beans are too small.',
+  'The price is too high for us today.',
+  'We have enough cocoa for now.',
+  'The ready date is too late.',
+]
+
+/** Adds a common reason to what's typed, or takes it out if it's already there. */
+function toggleReason(current: string, reason: string) {
+  const next = current.includes(reason) ? current.replace(reason, '') : `${current.trim()} ${reason}`
+  return next.replace(/ {2,}/g, ' ').trim()
+}
+
 function FarmerHistory({ offer }: { offer: AdminOffer }) {
   const historyQuery = useQuery(farmerDetailQueryOptions(offer.farmerUserId))
   const earlier = historyQuery.data?.quotes.filter((quote) => quote.id !== offer.id) ?? []
@@ -406,10 +421,29 @@ export function QuoteReviewPanel({ quoteId, offers, loading, onSelect }: QuoteRe
                 </DialogHeader>
                 <div className="grid gap-2">
                   <Label htmlFor="reject-reason">Reason</Label>
+                  <div className="flex flex-wrap gap-1.5" role="group" aria-label="Common reasons">
+                    {commonRejectReasons.map((reason) => {
+                      const selected = rejectReason.includes(reason)
+                      return (
+                        <Button
+                          key={reason}
+                          type="button"
+                          size="sm"
+                          variant={selected ? 'default' : 'outline'}
+                          aria-pressed={selected}
+                          disabled={deciding}
+                          onClick={() => setRejectReason((current) => toggleReason(current, reason))}
+                        >
+                          {reason.replace(/\.$/, '')}
+                        </Button>
+                      )
+                    })}
+                  </div>
                   <Textarea
                     id="reject-reason"
                     rows={3}
-                    placeholder="For example: moisture is too high for this week's buying."
+                    maxLength={500}
+                    placeholder="Pick a reason above or write your own."
                     value={rejectReason}
                     onChange={(event) => setRejectReason(event.target.value)}
                   />

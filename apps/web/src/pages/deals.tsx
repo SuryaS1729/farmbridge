@@ -211,7 +211,8 @@ export function DealsPage() {
     const quintals = deal.collectedWeightQuintals ?? ''
     const fitsQuintals = /^\d+(?:\.\d{1,2})?$/.test(quintals) || quintals === ''
     setCollectionForm({
-      collectedOn: deal.collectedOn ? formatDateForIndia(deal.collectedOn) : '',
+      // Most collections are recorded the same day, so start from today in India.
+      collectedOn: formatDateForIndia(deal.collectedOn ?? list?.businessDate ?? ''),
       quantity: fitsQuintals
         ? quintals
         : (deal.collectedWeightKg ?? '').replace(/\.?0+$/, ''),
