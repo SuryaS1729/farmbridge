@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, gte, gt, ilike, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, gt, ilike, inArray, isNotNull, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 
@@ -610,14 +610,18 @@ routes.get("/api/admin/deals", async (c) => {
       .orderBy(...dealStageOrder[stage], deals.id)
       .limit(100);
 
-    // Every deal per stage regardless of search, for the tabs.
-    const [counts] = await db
+    // Every deal per stage regardless of search, for the tabs, and pickups due for the Today page.
+    const businessDate = getBusinessDate();
+    const { awaiting_collection: awaitingCollection } = dealStageConditions;
+    const [{ pickupsOverdue, pickupsToday, ...counts }] = await db
       .select({
         needs_location: countDealsWhere(dealStageConditions.needs_location),
         to_schedule: countDealsWhere(dealStageConditions.to_schedule),
         awaiting_collection: countDealsWhere(dealStageConditions.awaiting_collection),
         collected: countDealsWhere(dealStageConditions.collected),
         all: count(),
+        pickupsOverdue: countDealsWhere(and(awaitingCollection, lt(deals.pickupScheduledOn, businessDate))),
+        pickupsToday: countDealsWhere(and(awaitingCollection, eq(deals.pickupScheduledOn, businessDate))),
       })
       .from(deals);
 
@@ -625,8 +629,9 @@ routes.get("/api/admin/deals", async (c) => {
       limit: 100,
       total: rows[0]?.matchingTotal ?? 0,
       counts,
+      pickupsDue: { overdue: pickupsOverdue, today: pickupsToday },
       // Lets the admin page mark overdue pickups by India's date, not the computer's.
-      businessDate: getBusinessDate(),
+      businessDate,
       deals: rows.map(({ matchingTotal, ...deal }) => ({
         ...deal,
         stage: dealStage(deal),

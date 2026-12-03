@@ -1,387 +1,221 @@
-import { useMutation, useQuery, useQueryClient, queryOptions } from '@tanstack/react-query'
+import { CaretRightIcon, CheckCircleIcon } from '@phosphor-icons/react'
+import { useQuery } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
 
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
+import { PriceDialog } from '@/components/price-dialog'
+import { RefreshStatus } from '@/components/refresh-status'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card'
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupInput,
-  InputGroupText,
-} from '@/components/ui/input-group'
-import { Label } from '@/components/ui/label'
-import { useAdminAuth } from '@/lib/admin-auth'
-import { apiRequest, getErrorMessage } from '@/lib/api'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { getErrorMessage } from '@/lib/api'
+import { defaultDealListQueryOptions, type DealsSearch } from '@/lib/deals'
 import { formatDateForIndia, formatPrice, greetingForIndia } from '@/lib/format'
-import { invalidateQueries, queryKeys } from '@/lib/queries'
-import { toastSuccess } from '@/lib/toast'
+import { defaultOfferQueueQueryOptions, type QuotesSearch } from '@/lib/offers'
+import { todayPriceQueryOptions } from '@/lib/price'
 import { useNow } from '@/lib/use-now'
 
-type DailyPrice = {
-  businessDate: string
-  basePricePerKg: string
-  basePricePerQuintal: string
-  currency: string
+type Task = {
+  count: number
+  label: string
+  hint: string
+  urgent?: boolean
+  /** The list that shows exactly these items. */
+  link: { to: '/quotes'; search: QuotesSearch } | { to: '/deals'; search: DealsSearch }
 }
 
-type TodayPrice = {
-  businessDate: string
-  price: DailyPrice | null
+function plural(count: number, one: string, many: string) {
+  return count === 1 ? one : many
 }
 
-type PriceUnit = 'quintal' | 'kg'
-
-const pricePatterns: Record<PriceUnit, RegExp> = {
-  quintal: /^\d{1,10}(?:\.\d{1,2})?$/,
-  kg: /^\d{1,8}(?:\.\d{1,4})?$/,
+function TaskRow({ task }: { task: Task }) {
+  const className = 'flex items-center gap-4 px-6 py-3 transition-colors hover:bg-muted/50 focus-visible:bg-muted/50'
+  const content = (
+    <>
+      <span
+        className={`min-w-10 text-right font-heading text-2xl tabular-nums ${task.urgent ? 'text-destructive' : ''}`}
+      >
+        {task.count}
+      </span>
+      <span className="flex-1">
+        <span className="font-medium">{task.label}</span>
+        <span className="block text-muted-foreground">{task.hint}</span>
+      </span>
+      <CaretRightIcon className="size-4 text-muted-foreground" aria-hidden />
+    </>
+  )
+  return (
+    <li>
+      {task.link.to === '/quotes' ? (
+        <Link to="/quotes" search={task.link.search} className={className}>{content}</Link>
+      ) : (
+        <Link to="/deals" search={task.link.search} className={className}>{content}</Link>
+      )}
+    </li>
+  )
 }
 
-// Convert with integer math so prices never pick up floating-point error.
-// A 2-decimal quintal price is always an exact 4-decimal kg price (1 quintal = 100 kg).
-function convertPriceInput(value: string, from: PriceUnit, to: PriceUnit) {
-  if (from === to || !pricePatterns[from].test(value)) return value
-  const [whole, fraction = ''] = value.split('.')
-  if (to === 'kg') {
-    const paisePerQuintal = BigInt(whole) * 100n + BigInt(fraction.padEnd(2, '0'))
-    return formatPrice(`${paisePerQuintal / 10_000n}.${(paisePerQuintal % 10_000n).toString().padStart(4, '0')}`)
-  }
-  const tenThousandthsPerKg = BigInt(whole) * 10_000n + BigInt(fraction.padEnd(4, '0'))
-  return formatPrice(`${tenThousandthsPerKg / 100n}.${(tenThousandthsPerKg % 100n).toString().padStart(2, '0')}`)
+function TaskCard({ title, description, tasks }: { title: string; description: string; tasks: Task[] }) {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-lg">{title}</CardTitle>
+        <CardDescription>{description}</CardDescription>
+      </CardHeader>
+      <ul className="divide-y border-t">
+        {tasks.map((task) => (
+          <TaskRow key={task.label} task={task} />
+        ))}
+      </ul>
+    </Card>
+  )
 }
-
-/** A valid price as integer paise per quintal (equal to ten-thousandths of a rupee per kg). */
-function paisePerQuintal(value: string, unit: PriceUnit) {
-  const [whole, fraction = ''] = value.split('.')
-  return unit === 'quintal'
-    ? BigInt(whole) * 100n + BigInt(fraction.padEnd(2, '0'))
-    : BigInt(whole) * 10_000n + BigInt(fraction.padEnd(4, '0'))
-}
-
-// A change this large from the current price gets an extra warning in the confirm dialog,
-// to catch a slipped digit or the wrong unit before farmers see it.
-const LARGE_PRICE_CHANGE_PERCENT = 10
-
-type PriceConfirmation = {
-  priceUnit: PriceUnit
-  basePrice: string
-  perQuintal: string
-  perKg: string
-  /** Change from the current published price, or null when nothing is published yet. */
-  change: { perQuintal: string; percent: number } | null
-}
-
-function buildPriceConfirmation(
-  basePrice: string,
-  priceUnit: PriceUnit,
-  current: DailyPrice | null | undefined,
-): PriceConfirmation {
-  let change: PriceConfirmation['change'] = null
-  if (current) {
-    const next = paisePerQuintal(basePrice, priceUnit)
-    const previous = paisePerQuintal(current.basePricePerKg, 'kg')
-    const diff = next - previous
-    const abs = diff < 0n ? -diff : diff
-    change = {
-      perQuintal: `${diff < 0n ? '−' : '+'}${formatPrice(`${abs / 100n}.${(abs % 100n).toString().padStart(2, '0')}`)}`,
-      percent: previous === 0n ? Infinity : (Number(diff) / Number(previous)) * 100,
-    }
-  }
-  return {
-    priceUnit,
-    basePrice,
-    perQuintal: priceUnit === 'quintal' ? formatPrice(basePrice) : convertPriceInput(basePrice, 'kg', 'quintal'),
-    perKg: priceUnit === 'kg' ? formatPrice(basePrice) : convertPriceInput(basePrice, 'quintal', 'kg'),
-    change,
-  }
-}
-
-function priceInputFor(data: TodayPrice | undefined, unit: PriceUnit) {
-  if (!data?.price) return ''
-  return formatPrice(unit === 'kg' ? data.price.basePricePerKg : data.price.basePricePerQuintal)
-}
-
-// Shared by the page and the route loader, so a preload fills the same cache entry.
-export const todayPriceQueryOptions = queryOptions({
-  queryKey: queryKeys.todayPrice,
-  queryFn: () => apiRequest<TodayPrice>('/api/prices/today'),
-})
 
 export function TodayPage() {
-  const queryClient = useQueryClient()
-  const { session } = useAdminAuth()
   const now = useNow()
-  const [error, setError] = useState<string | null>(null)
-  const [priceInput, setPriceInput] = useState('')
-  const [priceInputSeeded, setPriceInputSeeded] = useState(false)
-  const [priceUnit, setPriceUnit] = useState<PriceUnit>('kg')
-  const [confirmingPrice, setConfirmingPrice] = useState<PriceConfirmation | null>(null)
-  const [priceConfirmError, setPriceConfirmError] = useState<string | null>(null)
-  const todayQuery = useQuery(todayPriceQueryOptions)
-  const today = todayQuery.data ?? null
+  const [editingPrice, setEditingPrice] = useState(false)
+  const priceQuery = useQuery(todayPriceQueryOptions)
+  const offersQuery = useQuery(defaultOfferQueueQueryOptions)
+  const dealsQuery = useQuery(defaultDealListQueryOptions)
+  const today = priceQuery.data
+  const quotes = offersQuery.data?.counts
+  const deals = dealsQuery.data?.counts
+  const pickups = dealsQuery.data?.pickupsDue
 
-  // Fill the price input once from the first load only, so background refetches
-  // never overwrite a price the admin is in the middle of typing.
-  if (!priceInputSeeded && todayQuery.data) {
-    setPriceInputSeeded(true)
-    setPriceInput(priceInputFor(todayQuery.data, priceUnit))
+  const queries = [priceQuery, offersQuery, dealsQuery]
+  const refreshing = queries.some((query) => query.isFetching)
+  const loadError = queries.find((query) => query.error)?.error
+  // The oldest of the three, so the time shown is true of everything on the page.
+  const updatedAt = Math.min(...queries.map((query) => query.dataUpdatedAt))
+
+  function refresh() {
+    for (const query of queries) void query.refetch()
   }
 
-  const priceError = error ?? (todayQuery.error ? getErrorMessage(todayQuery.error) : null)
-
-  const publishMutation = useMutation({
-    mutationFn: (body: { priceUnit: PriceUnit; basePrice: string }) =>
-      apiRequest('/api/admin/prices/today', { method: 'POST', body }),
-    // A new price can flag pending quotes for revision, so offers and farmer histories change too.
-    onSuccess: () => invalidateQueries(queryKeys.todayPrice, queryKeys.offers, queryKeys.deals, queryKeys.farmers),
-  })
-
-  // Submitting the form only opens the confirm dialog; the price is sent from there.
-  function reviewPrice(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    setError(null)
-
-    const basePrice = priceInput.trim()
-    if (!pricePatterns[priceUnit].test(basePrice)) {
-      setError(
-        priceUnit === 'kg'
-          ? 'Enter a kg price with up to four decimal places.'
-          : 'Enter a quintal price with up to two decimal places.',
-      )
-      return
-    }
-    if (paisePerQuintal(basePrice, priceUnit) === 0n) {
-      setError('Enter a base price above ₹0.')
-      return
-    }
-
-    setPriceConfirmError(null)
-    setConfirmingPrice(buildPriceConfirmation(basePrice, priceUnit, today?.price))
+  // Most urgent first. Tasks with nothing to do are left out.
+  const yourTasks: Task[] = []
+  const farmerTasks: Task[] = []
+  if (deals && pickups) {
+    yourTasks.push(
+      {
+        count: pickups.overdue,
+        label: plural(pickups.overdue, 'Overdue pickup', 'Overdue pickups'),
+        hint: 'Record the collection or reschedule',
+        urgent: true,
+        link: { to: '/deals', search: { stage: 'awaiting_collection' } },
+      },
+      {
+        count: pickups.today,
+        label: plural(pickups.today, 'Pickup today', 'Pickups today'),
+        hint: 'Record the weight once collected',
+        link: { to: '/deals', search: { stage: 'awaiting_collection' } },
+      },
+    )
   }
-
-  async function publishPrice(confirmation: PriceConfirmation) {
-    setPriceConfirmError(null)
-    try {
-      await publishMutation.mutateAsync({ priceUnit: confirmation.priceUnit, basePrice: confirmation.basePrice })
-      setConfirmingPrice(null)
-      setPriceInput(priceInputFor(queryClient.getQueryData<TodayPrice>(queryKeys.todayPrice), priceUnit))
-      toastSuccess('Today’s Cocoa price is published.')
-    } catch (requestError) {
-      setPriceConfirmError(getErrorMessage(requestError))
-    }
+  if (quotes) {
+    yourTasks.push({
+      count: quotes.pending,
+      label: plural(quotes.pending, 'Quote to review', 'Quotes to review'),
+      hint: 'Accept or reject before they expire',
+      link: { to: '/quotes', search: {} },
+    })
+    farmerTasks.push({
+      count: quotes.invalid_needs_revision,
+      label: plural(quotes.invalid_needs_revision, 'Quote needs a new price', 'Quotes need a new price'),
+      hint: 'Below today’s base price after it went up',
+      link: { to: '/quotes', search: { status: 'invalid_needs_revision' } },
+    })
   }
-
-  if (!session) return null
+  if (deals) {
+    yourTasks.push({
+      count: deals.to_schedule,
+      label: plural(deals.to_schedule, 'Pickup to schedule', 'Pickups to schedule'),
+      hint: 'Location shared, no date set yet',
+      link: { to: '/deals', search: {} },
+    })
+    farmerTasks.push({
+      count: deals.needs_location,
+      label: plural(deals.needs_location, 'Deal without a pickup location', 'Deals without a pickup location'),
+      hint: 'Call the farmer to add it in the app',
+      link: { to: '/deals', search: { stage: 'needs_location' } },
+    })
+  }
+  const openTasks = yourTasks.filter((task) => task.count > 0)
+  const waitingTasks = farmerTasks.filter((task) => task.count > 0)
+  // Never say "all done" unless both lists actually loaded.
+  const countsLoaded = Boolean(quotes && deals)
 
   return (
-    <section className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-8">
-      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+    <section className="mx-auto grid w-full max-w-4xl flex-1 content-start gap-6 px-4 py-8 sm:px-8">
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="grid gap-1">
           <h1 className="font-heading text-2xl">{greetingForIndia(now)}</h1>
-          <p className="text-sm text-muted-foreground">
-            Set the price farmers will see before they submit today’s quotes.
+          <p className="text-sm text-muted-foreground tabular-nums">
+            {today ? `Here’s what needs attention on ${formatDateForIndia(today.businessDate)}.` : 'Here’s what needs attention today.'}
           </p>
         </div>
-        <Badge variant="outline" className="tabular-nums">
-          {today ? formatDateForIndia(today.businessDate) : 'Today · Asia/Kolkata'}
-        </Badge>
+        <RefreshStatus label="Refresh today" updatedAt={updatedAt} refreshing={refreshing} onRefresh={refresh} />
       </div>
 
-      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1.65fr)_minmax(260px,0.85fr)]">
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-lg">Today’s Cocoa price</CardTitle>
-          </CardHeader>
-          <CardContent className="grid gap-5">
-            <div aria-live="polite">
-              {today?.price ? (
-                <p className="flex items-baseline gap-1 font-heading tabular-nums">
-                  <span className="text-xl text-muted-foreground">₹</span>
-                  <span className="text-4xl">
-                    {priceUnit === 'kg' ? formatPrice(today.price.basePricePerKg) : today.price.basePricePerQuintal}
+      {loadError ? (
+        <Alert variant="destructive" role="alert">
+          <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+            Some of this page couldn’t be updated. {getErrorMessage(loadError)}
+            <Button size="xs" variant="outline" disabled={refreshing} onClick={refresh}>
+              Try again
+            </Button>
+          </AlertDescription>
+        </Alert>
+      ) : null}
+
+      {today ? (
+        <Card size="sm" className={today.price ? undefined : 'ring-2 ring-destructive/50'}>
+          <CardContent className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h2 className="text-muted-foreground">Today’s Cocoa price</h2>
+              {today.price ? (
+                <p className="tabular-nums">
+                  <span className="font-heading text-2xl">₹{formatPrice(today.price.basePricePerKg)}</span> / kg
+                  <span className="ml-3 text-muted-foreground">
+                    ₹{formatPrice(today.price.basePricePerQuintal)} / quintal
                   </span>
-                  <span className="text-sm text-muted-foreground">/ {priceUnit === 'kg' ? 'kg' : 'quintal'}</span>
                 </p>
               ) : (
-                <p className="font-heading text-2xl text-muted-foreground">Not published yet</p>
+                <>
+                  <p className="font-heading text-2xl">Not published yet</p>
+                  <p className="text-muted-foreground">Farmers can’t submit quotes until you publish it.</p>
+                </>
               )}
             </div>
-
-            <p className="text-sm/relaxed text-muted-foreground">
-              Enter the daily base price per kg or per quintal (1 quintal = 100 kg).
-              The API stores the per-kg price used by the farmer app and quote checks.
-            </p>
-
-            <form className="grid gap-2" onSubmit={reviewPrice}>
-              <Label htmlFor="price">
-                Daily base price{' '}
-                <span className="text-muted-foreground">(INR per {priceUnit === 'kg' ? 'kg' : 'quintal'})</span>
-              </Label>
-              <div className="flex gap-1" role="group" aria-label="Price unit">
-                {(['kg', 'quintal'] as const).map((unit) => (
-                  <Button
-                    key={unit}
-                    type="button"
-                    size="sm"
-                    variant={priceUnit === unit ? 'default' : 'outline'}
-                    aria-pressed={priceUnit === unit}
-                    onClick={() => {
-                      setPriceInput((current) => convertPriceInput(current, priceUnit, unit))
-                      setPriceUnit(unit)
-                    }}
-                  >
-                    {unit === 'quintal' ? 'Per quintal' : 'Per kg'}
-                  </Button>
-                ))}
-              </div>
-              <InputGroup>
-                <InputGroupAddon>
-                  <InputGroupText>₹</InputGroupText>
-                </InputGroupAddon>
-                <InputGroupInput
-                  id="price"
-                  type="text"
-                  inputMode="decimal"
-                  autoComplete="off"
-                  placeholder={priceUnit === 'kg' ? 'e.g. 250.00' : 'e.g. 25000.00'}
-                  value={priceInput}
-                  onChange={(event) => setPriceInput(event.target.value)}
-                  aria-describedby="price-help"
-                />
-                <InputGroupAddon align="inline-end">
-                  <InputGroupText>per {priceUnit === 'kg' ? 'kg' : 'quintal'}</InputGroupText>
-                </InputGroupAddon>
-              </InputGroup>
-              <p id="price-help" className="text-xs text-muted-foreground">
-                {priceUnit === 'kg' ? 'Up to four decimal places.' : 'Up to two decimal places.'} Publishing again updates today’s
-                price and records a revision.
-              </p>
-              <Button type="submit" className="mt-2 w-fit" disabled={publishMutation.isPending}>
-                {publishMutation.isPending ? 'Publishing…' : today?.price ? 'Update today’s price' : 'Publish today’s price'}
-              </Button>
-            </form>
-
-            {priceError ? (
-              <Alert variant="destructive" role="alert">
-                <AlertDescription>{priceError}</AlertDescription>
-              </Alert>
-            ) : null}
+            <Button variant={today.price ? 'outline' : 'default'} onClick={() => setEditingPrice(true)}>
+              {today.price ? 'Edit price' : 'Publish price'}
+            </Button>
           </CardContent>
         </Card>
+      ) : null}
 
-        <aside className="grid gap-6">
-          <Card>
-            <CardHeader>
-              <CardTitle>Farmers see the per‑kg equivalent</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <p className="text-sm/relaxed text-muted-foreground">
-                Farmer offers are entered per kg. The API compares each offer
-                against this quintal price converted to kg. A price increase
-                flags affected pending offers for revision.
-              </p>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardHeader>
-              <CardDescription>Signed in as admin</CardDescription>
-              <CardTitle className="tabular-nums">{session.user.phoneNumber ?? '—'}</CardTitle>
-            </CardHeader>
-          </Card>
-        </aside>
-      </div>
+      {openTasks.length > 0 ? (
+        <TaskCard title="Needs you" description="Most urgent first." tasks={openTasks} />
+      ) : countsLoaded ? (
+        <Card>
+          <CardContent className="flex items-center gap-3">
+            <CheckCircleIcon weight="fill" className="size-6 shrink-0 text-primary" aria-hidden />
+            <p>No quotes to review, and no pickups to schedule or collect today.</p>
+          </CardContent>
+        </Card>
+      ) : !loadError ? (
+        <p className="py-8 text-center text-sm text-muted-foreground">Loading…</p>
+      ) : null}
 
-      <AlertDialog
-        open={confirmingPrice !== null}
-        onOpenChange={(open) => {
-          if (!open && !publishMutation.isPending) setConfirmingPrice(null)
-        }}
-      >
-        <AlertDialogContent>
-          {confirmingPrice ? (
-            <>
-              <AlertDialogHeader>
-                <AlertDialogTitle>
-                  {today?.price ? 'Update today’s Cocoa price?' : 'Publish today’s Cocoa price?'}
-                </AlertDialogTitle>
-                <AlertDialogDescription>
-                  Check the base price before publishing. Farmers see it straight away
-                  {today ? ` for ${formatDateForIndia(today.businessDate)}` : ''}, and pending quotes
-                  may be flagged for the farmer to revise.
-                </AlertDialogDescription>
-              </AlertDialogHeader>
-              <p className="flex items-baseline justify-center gap-1 font-heading tabular-nums">
-                <span className="text-xl text-muted-foreground">₹</span>
-                <span className="text-4xl">
-                  {confirmingPrice.priceUnit === 'kg' ? confirmingPrice.perKg : confirmingPrice.perQuintal}
-                </span>
-                <span className="text-sm text-muted-foreground">
-                  / {confirmingPrice.priceUnit === 'kg' ? 'kg' : 'quintal'}
-                </span>
-              </p>
-              <dl className="grid grid-cols-2 gap-x-4 gap-y-1 bg-muted px-3 py-2 text-sm">
-                <dt className="text-muted-foreground">Per quintal</dt>
-                <dd className="text-right tabular-nums">₹{confirmingPrice.perQuintal}</dd>
-                <dt className="text-muted-foreground">Per kg</dt>
-                <dd className="text-right tabular-nums">₹{confirmingPrice.perKg}</dd>
-                {today?.price && confirmingPrice.change ? (
-                  <>
-                    <dt className="text-muted-foreground">Current price</dt>
-                    <dd className="text-right tabular-nums">
-                      ₹{formatPrice(today.price.basePricePerQuintal)} / quintal
-                    </dd>
-                    <dt className="text-muted-foreground">Change</dt>
-                    <dd className="text-right tabular-nums">
-                      {confirmingPrice.change.percent === 0
-                        ? 'No change'
-                        : `${confirmingPrice.change.perQuintal} / quintal (${confirmingPrice.change.percent > 0 ? '+' : '−'}${Math.abs(confirmingPrice.change.percent).toFixed(1)}%)`}
-                    </dd>
-                  </>
-                ) : null}
-              </dl>
-              {confirmingPrice.change && Math.abs(confirmingPrice.change.percent) >= LARGE_PRICE_CHANGE_PERCENT ? (
-                <Alert variant="destructive">
-                  <AlertDescription>
-                    This is a {Math.abs(confirmingPrice.change.percent).toFixed(1)}% change from the current
-                    price. Make sure the amount and unit are right.
-                  </AlertDescription>
-                </Alert>
-              ) : null}
-              {priceConfirmError ? (
-                <p className="text-sm text-destructive" role="alert">{priceConfirmError}</p>
-              ) : null}
-              <AlertDialogFooter>
-                <AlertDialogCancel disabled={publishMutation.isPending}>Go back and edit</AlertDialogCancel>
-                <AlertDialogAction
-                  disabled={publishMutation.isPending}
-                  onClick={() => void publishPrice(confirmingPrice)}
-                >
-                  {publishMutation.isPending
-                    ? 'Publishing…'
-                    : `Publish ₹${confirmingPrice.priceUnit === 'kg' ? `${confirmingPrice.perKg} / kg` : `${confirmingPrice.perQuintal} / quintal`}`}
-                </AlertDialogAction>
-              </AlertDialogFooter>
-            </>
-          ) : null}
-        </AlertDialogContent>
-      </AlertDialog>
+      {waitingTasks.length > 0 ? (
+        <TaskCard
+          title="Waiting on farmers"
+          description="These move forward once the farmer acts in the app."
+          tasks={waitingTasks}
+        />
+      ) : null}
+
+      {today ? <PriceDialog today={today} open={editingPrice} onOpenChange={setEditingPrice} /> : null}
     </section>
   )
 }

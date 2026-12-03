@@ -34,6 +34,8 @@ type DealList = {
   total: number
   /** All deals per stage, ignoring the search. */
   counts: Record<DealTab, number>
+  /** Uncollected pickups scheduled for before today, and for today. */
+  pickupsDue: { overdue: number; today: number }
   /** Today in India, as an ISO date. */
   businessDate: string
   deals: AdminDeal[]

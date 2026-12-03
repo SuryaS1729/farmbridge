@@ -27,7 +27,7 @@ function PendingQuotesBadge() {
 }
 
 export function AdminLayout() {
-  const { signOut, signingOut, signOutError } = useAdminAuth()
+  const { session, signOut, signingOut, signOutError } = useAdminAuth()
 
   return (
     <main className="flex min-h-screen flex-col bg-muted/40">
@@ -56,7 +56,9 @@ export function AdminLayout() {
           </nav>
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          <Badge variant="outline" className="hidden sm:inline-flex">Administrator</Badge>
+          <Badge variant="outline" className="hidden tabular-nums md:inline-flex">
+            Admin{session?.user.phoneNumber ? ` · ${session.user.phoneNumber}` : ''}
+          </Badge>
           <ThemeToggle />
           <Button variant="ghost" size="sm" onClick={() => void signOut()} disabled={signingOut}>
             <SignOutIcon data-icon="inline-start" aria-hidden />

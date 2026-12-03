@@ -4,12 +4,13 @@ import { createRootRouteWithContext, createRoute, createRouter, Link } from '@ta
 import { AdminLayout } from '@/admin-layout'
 import { defaultDealListQueryOptions, validateDealsSearch } from '@/lib/deals'
 import { defaultOfferQueueQueryOptions, validateQuotesSearch } from '@/lib/offers'
+import { todayPriceQueryOptions } from '@/lib/price'
 import { queryClient } from '@/lib/queries'
 import { DealsPage } from '@/pages/deals'
 import { FarmerDetailPage, farmerDetailQueryOptions } from '@/pages/farmer-detail'
 import { FarmersPage, farmersQueryOptions } from '@/pages/farmers'
 import { QuotesPage } from '@/pages/quotes'
-import { TodayPage, todayPriceQueryOptions } from '@/pages/today'
+import { TodayPage } from '@/pages/today'
 
 /**
  * Waits for a loader's data but swallows failures: each page already shows its own
@@ -36,7 +37,14 @@ const todayRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/',
   component: TodayPage,
-  loader: ({ context }) => prime(context.queryClient.ensureQueryData(todayPriceQueryOptions)),
+  loader: ({ context }) =>
+    prime(
+      Promise.all([
+        context.queryClient.ensureQueryData(todayPriceQueryOptions),
+        context.queryClient.ensureQueryData(defaultOfferQueueQueryOptions),
+        context.queryClient.ensureQueryData(defaultDealListQueryOptions),
+      ]),
+    ),
 })
 
 const quotesRoute = createRoute({
