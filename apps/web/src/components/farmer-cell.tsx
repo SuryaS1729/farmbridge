@@ -16,7 +16,8 @@ export function farmerLabel(farmer: FarmerDetails, fallback = 'this farmer') {
   return farmer.farmerName ?? farmer.farmerPhoneNumber ?? fallback
 }
 
-export function FarmerCell({ farmer }: { farmer: FarmerDetails }) {
+/** `compact` leaves out the phone number and farm size, for lists that open a detail view. */
+export function FarmerCell({ farmer, compact = false }: { farmer: FarmerDetails; compact?: boolean }) {
   const place = [farmer.farmerVillage, farmer.farmerMandal].filter(Boolean).join(', ')
   const farm =
     farmer.farmerFarmSizeAcres && farmer.farmerCocoaTreeCount
@@ -31,7 +32,7 @@ export function FarmerCell({ farmer }: { farmer: FarmerDetails }) {
       >
         {farmerLabel(farmer, 'Unknown farmer')}
       </Link>
-      {farmer.farmerName && farmer.farmerPhoneNumber ? (
+      {!compact && farmer.farmerName && farmer.farmerPhoneNumber ? (
         <span className="block text-xs text-muted-foreground tabular-nums">{farmer.farmerPhoneNumber}</span>
       ) : null}
       {place ? (
@@ -39,7 +40,7 @@ export function FarmerCell({ farmer }: { farmer: FarmerDetails }) {
       ) : (
         <span className="block text-xs text-muted-foreground">Farm details not provided</span>
       )}
-      {farm ? <span className="block text-xs text-muted-foreground tabular-nums">{farm}</span> : null}
+      {!compact && farm ? <span className="block text-xs text-muted-foreground tabular-nums">{farm}</span> : null}
     </div>
   )
 }

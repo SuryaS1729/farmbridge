@@ -78,7 +78,7 @@ const statusLabels: Record<QuoteStatus, string> = {
   expired: 'Expired',
 }
 
-function StatusBadge({ status }: { status: QuoteStatus }) {
+export function StatusBadge({ status }: { status: QuoteStatus }) {
   const variant =
     status === 'accepted'
       ? 'default'
@@ -101,13 +101,13 @@ function totalCollectedQuintals(quotes: FarmerQuote[]) {
   return formatPrice(`${centiQuintals / 100n}.${(centiQuintals % 100n).toString().padStart(2, '0')}`)
 }
 
-function formatPhone(phone: string | null) {
+export function formatPhone(phone: string | null) {
   if (!phone) return '—'
   const digits = phone.replace(/\D/g, '').slice(-10)
   return `+91 ${digits.slice(0, 5)} ${digits.slice(5)}`
 }
 
-function DetailRow({ label, value }: { label: string; value: React.ReactNode }) {
+export function DetailRow({ label, value }: { label: string; value: React.ReactNode }) {
   return (
     <div className="flex items-baseline justify-between gap-4 border-b py-2 text-sm last:border-b-0">
       <dt className="text-muted-foreground">{label}</dt>

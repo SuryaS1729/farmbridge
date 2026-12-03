@@ -10,7 +10,7 @@ function ToastList() {
     <Toast.Root
       key={toast.id}
       toast={toast}
-      swipeDirection="right"
+      swipeDirection="left"
       className="translate-x-(--toast-swipe-movement-x) rounded-lg border bg-popover text-popover-foreground shadow-lg transition-[opacity,translate] duration-200 data-ending-style:opacity-0 data-limited:hidden data-starting-style:translate-y-2 data-starting-style:opacity-0 motion-reduce:transition-none"
     >
       <Toast.Content className="flex items-center gap-3 p-3 pl-4">
@@ -29,7 +29,8 @@ export function Toaster() {
   return (
     <Toast.Provider toastManager={toastManager}>
       <Toast.Portal>
-        <Toast.Viewport className="fixed right-4 bottom-4 z-60 flex w-[calc(100vw-2rem)] flex-col gap-2 sm:right-6 sm:bottom-6 sm:w-96">
+        {/* Kept away from the bottom right, where the quote review panel has its buttons. */}
+        <Toast.Viewport className="fixed top-4 left-4 z-60 flex w-[calc(100vw-2rem)] flex-col gap-2 sm:top-auto sm:bottom-6 sm:left-6 sm:w-96">
           <ToastList />
         </Toast.Viewport>
       </Toast.Portal>

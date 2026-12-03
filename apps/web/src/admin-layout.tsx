@@ -8,7 +8,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Toaster } from '@/components/ui/toast'
 import { useAdminAuth } from '@/lib/admin-auth'
-import { defaultOfferQueueQueryOptions } from '@/pages/quotes'
+import { defaultOfferQueueQueryOptions } from '@/lib/offers'
 
 const navLinkClass =
   'flex shrink-0 items-center gap-1.5 px-2.5 py-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground [&.active]:bg-muted [&.active]:font-medium [&.active]:text-foreground'
@@ -16,13 +16,11 @@ const navLinkClass =
 /** How many quotes are waiting for a decision. Shares the Quotes page's data, which polls for new ones. */
 function PendingQuotesBadge() {
   const { data } = useQuery(defaultOfferQueueQueryOptions)
-  const pending = data?.offers.filter((offer) => offer.status === 'pending').length ?? 0
-  if (!data || pending === 0) return null
-  // The API returns a limited number of quotes; "+" means there may be more than we counted.
-  const count = `${pending}${data.offers.length >= data.limit ? '+' : ''}`
+  const pending = data?.counts.pending ?? 0
+  if (pending === 0) return null
   return (
     <Badge className="tabular-nums">
-      {count}
+      {pending}
       <span className="sr-only"> waiting for review</span>
     </Badge>
   )

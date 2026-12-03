@@ -55,3 +55,7 @@ export function formatExpiry(expiresAt: string, now: number) {
   if (hours < 24) return { label: `Expires in ${hours}h`, urgent: hours < 2 }
   return { label: `Expires ${formatSubmittedAt(expiresAt)}`, urgent: false }
 }
+
+export function formatTimeForIndia(value: number) {
+  return new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }).format(value)
+}

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, gt, inArray, lte, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, gt, ilike, inArray, lte, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 
@@ -37,7 +37,29 @@ const offerQuerySchema = z.object({
   maxBeanCountPer100g: z.string().regex(/^\d{1,6}(?:\.\d{1,4})?$/).optional(),
   readyFrom: calendarDateQuery.optional(),
   readyTo: calendarDateQuery.optional(),
+  q: z.string().trim().max(100).optional(),
+  sort: z.enum(["submitted", "price", "quantity", "ready"]).default("submitted"),
+  order: z.enum(["asc", "desc"]).default("desc"),
 });
+
+const offerSortColumns = {
+  submitted: offers.submittedAt,
+  price: offers.offeredPricePerKg,
+  quantity: offers.quantityKg,
+  ready: offers.readyOn,
+};
+
+/** Matches a farmer's name, village, mandal or phone number (typed with or without spaces). */
+function farmerSearchCondition(search: string) {
+  const contains = (value: string) => `%${value.replace(/[\\%_]/g, "\\$&")}%`;
+  const isPhone = /^[\d\s+()-]*\d[\d\s+()-]*$/.test(search);
+  return or(
+    ilike(farmerProfile.aadhaarName, contains(search)),
+    ilike(farmerProfile.village, contains(search)),
+    ilike(farmerProfile.mandal, contains(search)),
+    isPhone ? ilike(user.phoneNumber, contains(search.replace(/\D/g, ""))) : undefined,
+  );
+}
 
 function normalizePhoneNumber(value: string) {
   return value.replace(/[^\d+]/g, "");
@@ -108,9 +130,11 @@ routes.get("/api/admin/offers", async (c) => {
     statusesByFilter[filters.status];
 
   return await withVerifiedActor(c, ["admin"], async (db) => {
+    const now = new Date();
     const conditions = [
       inArray(offers.status, statuses),
-      gt(offers.expiresAt, new Date()),
+      gt(offers.expiresAt, now),
+      filters.q ? farmerSearchCondition(filters.q) : undefined,
     ];
     if (filters.minOfferedPricePerKg) {
       conditions.push(gte(offers.offeredPricePerKg, filters.minOfferedPricePerKg));
@@ -143,6 +167,7 @@ routes.get("/api/admin/offers", async (c) => {
       conditions.push(lte(offers.readyOn, filters.readyTo));
     }
 
+    const direction = filters.order === "asc" ? asc : desc;
     const rows = await db
       .select({
         id: offers.id,
@@ -165,19 +190,35 @@ routes.get("/api/admin/offers", async (c) => {
         expiresAt: offers.expiresAt,
         // Sent back with Accept, so a quote the farmer revised in the meantime is refused.
         updatedAt: offers.updatedAt,
+        // Every matching quote, counted before the limit applies.
+        matchingTotal: sql<number>`count(*) over()`.mapWith(Number),
       })
       .from(offers)
       .innerJoin(farmerProfile, eq(offers.farmerId, farmerProfile.id))
       .innerJoin(user, eq(farmerProfile.authUserId, user.id))
       .innerJoin(dailyPrices, eq(offers.dailyPriceId, dailyPrices.id))
       .where(and(...conditions))
-      .orderBy(desc(offers.submittedAt))
+      .orderBy(direction(offerSortColumns[filters.sort]), desc(offers.submittedAt), offers.id)
       .limit(100);
+
+    // Open quotes per status regardless of search and filters, for the tabs and the menu.
+    const statusCounts = await db
+      .select({ status: offers.status, count: count() })
+      .from(offers)
+      .where(and(inArray(offers.status, statusesByFilter.open), gt(offers.expiresAt, now)))
+      .groupBy(offers.status);
+    const countFor = (status: (typeof statusesByFilter.open)[number]) =>
+      statusCounts.find((row) => row.status === status)?.count ?? 0;
 
     return c.json({
       status: filters.status,
       limit: 100,
-      offers: rows.map((offer) => ({
+      total: rows[0]?.matchingTotal ?? 0,
+      counts: {
+        pending: countFor("pending"),
+        invalid_needs_revision: countFor("invalid_needs_revision"),
+      },
+      offers: rows.map(({ matchingTotal, ...offer }) => ({
         ...offer,
         quantityQuintals: kilogramsToQuintals(offer.quantityKg),
       })),

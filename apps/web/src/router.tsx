@@ -2,11 +2,12 @@ import type { QueryClient } from '@tanstack/react-query'
 import { createRootRouteWithContext, createRoute, createRouter, Link } from '@tanstack/react-router'
 
 import { AdminLayout } from '@/admin-layout'
+import { defaultOfferQueueQueryOptions, validateQuotesSearch } from '@/lib/offers'
 import { queryClient } from '@/lib/queries'
 import { DealsPage, dealsQueryOptions } from '@/pages/deals'
 import { FarmerDetailPage, farmerDetailQueryOptions } from '@/pages/farmer-detail'
 import { FarmersPage, farmersQueryOptions } from '@/pages/farmers'
-import { defaultOfferQueueQueryOptions, QuotesPage } from '@/pages/quotes'
+import { QuotesPage } from '@/pages/quotes'
 import { TodayPage, todayPriceQueryOptions } from '@/pages/today'
 
 /**
@@ -41,6 +42,8 @@ const quotesRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/quotes',
   component: QuotesPage,
+  // Tab, search, sorting, filters and the open quote live in the URL, so Back returns to the same view.
+  validateSearch: validateQuotesSearch,
   loader: ({ context }) => prime(context.queryClient.ensureQueryData(defaultOfferQueueQueryOptions)),
 })
 
