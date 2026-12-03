@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, gte, gt, ilike, inArray, lte, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, gt, ilike, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 
@@ -525,8 +525,59 @@ routes.get("/api/admin/farmers/:userId", (c) =>
   }),
 );
 
-routes.get("/api/admin/deals", async (c) =>
-  withVerifiedActor(c, ["admin"], async (db) => {
+const dealQuerySchema = z.object({
+  stage: z
+    .enum(["needs_location", "to_schedule", "awaiting_collection", "collected", "all"])
+    .default("all"),
+  q: z.string().trim().max(100).optional(),
+});
+
+const awaitingPickup = and(eq(deals.status, "open"), isNull(deals.collectedOn));
+
+// Where a deal is between acceptance and collection. Keep in step with dealStage below.
+const dealStageConditions = {
+  needs_location: and(awaitingPickup, isNull(deals.pickupLocation)),
+  to_schedule: and(awaitingPickup, isNotNull(deals.pickupLocation), isNull(deals.pickupScheduledOn)),
+  awaiting_collection: and(
+    awaitingPickup,
+    isNotNull(deals.pickupLocation),
+    isNotNull(deals.pickupScheduledOn),
+  ),
+  collected: and(ne(deals.status, "cancelled"), isNotNull(deals.collectedOn)),
+  all: undefined,
+};
+
+// Most urgent first: whoever has waited longest, or is due soonest.
+const dealStageOrder = {
+  needs_location: [asc(deals.acceptedAt)],
+  to_schedule: [asc(deals.readyOn), asc(deals.acceptedAt)],
+  awaiting_collection: [asc(deals.pickupScheduledOn), asc(deals.acceptedAt)],
+  collected: [desc(deals.collectedOn), desc(deals.acceptedAt)],
+  all: [desc(deals.acceptedAt)],
+};
+
+function dealStage(
+  deal: Pick<
+    typeof deals.$inferSelect,
+    "status" | "pickupLocation" | "pickupScheduledOn" | "collectedOn"
+  >,
+) {
+  if (deal.status !== "cancelled" && deal.collectedOn) return "collected" as const;
+  if (deal.status !== "open") return "closed" as const;
+  if (!deal.pickupLocation) return "needs_location" as const;
+  return deal.pickupScheduledOn ? ("awaiting_collection" as const) : ("to_schedule" as const);
+}
+
+function countDealsWhere(condition: ReturnType<typeof and>) {
+  return sql<number>`count(*) filter (where ${condition})`.mapWith(Number);
+}
+
+routes.get("/api/admin/deals", async (c) => {
+  const parsed = dealQuerySchema.safeParse(c.req.query());
+  if (!parsed.success) return c.json({ error: "Invalid deal filters." }, 400);
+  const { stage, q } = parsed.data;
+
+  return withVerifiedActor(c, ["admin"], async (db) => {
     const rows = await db
       .select({
         id: deals.id,
@@ -549,24 +600,44 @@ routes.get("/api/admin/deals", async (c) =>
         collectedWeightKg: deals.collectedWeightKg,
         status: deals.status,
         acceptedAt: deals.acceptedAt,
+        // Every matching deal, counted before the limit applies.
+        matchingTotal: sql<number>`count(*) over()`.mapWith(Number),
       })
       .from(deals)
       .innerJoin(farmerProfile, eq(deals.farmerId, farmerProfile.id))
       .innerJoin(user, eq(farmerProfile.authUserId, user.id))
-      .orderBy(desc(deals.acceptedAt))
+      .where(and(dealStageConditions[stage], q ? farmerSearchCondition(q) : undefined))
+      .orderBy(...dealStageOrder[stage], deals.id)
       .limit(100);
+
+    // Every deal per stage regardless of search, for the tabs.
+    const [counts] = await db
+      .select({
+        needs_location: countDealsWhere(dealStageConditions.needs_location),
+        to_schedule: countDealsWhere(dealStageConditions.to_schedule),
+        awaiting_collection: countDealsWhere(dealStageConditions.awaiting_collection),
+        collected: countDealsWhere(dealStageConditions.collected),
+        all: count(),
+      })
+      .from(deals);
+
     return c.json({
       limit: 100,
-      deals: rows.map((deal) => ({
+      total: rows[0]?.matchingTotal ?? 0,
+      counts,
+      // Lets the admin page mark overdue pickups by India's date, not the computer's.
+      businessDate: getBusinessDate(),
+      deals: rows.map(({ matchingTotal, ...deal }) => ({
         ...deal,
+        stage: dealStage(deal),
         quantityQuintals: kilogramsToQuintals(deal.quantityKg),
         collectedWeightQuintals: deal.collectedWeightKg
           ? kilogramsToQuintals(deal.collectedWeightKg)
           : null,
       })),
     });
-  }),
-);
+  });
+});
 
 routes.post("/api/admin/deals/:dealId/pickup-date", async (c) => {
   const dealId = z.string().uuid().safeParse(c.req.param("dealId"));

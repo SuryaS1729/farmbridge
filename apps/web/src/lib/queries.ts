@@ -19,7 +19,9 @@ export const queryKeys = {
   /** Prefix for every offer queue; invalidate this to refresh all status/filter combinations. */
   offers: ['offers'] as const,
   offerQueue: (status: string, params: Record<string, string>) => ['offers', status, params] as const,
+  /** Prefix for every deal list; invalidate this to refresh all stages and searches. */
   deals: ['deals'] as const,
+  dealList: (params: Record<string, string>) => ['deals', params] as const,
 }
 
 /** Marks data stale and waits for any on-screen queries to refetch. */

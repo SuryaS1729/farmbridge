@@ -2,9 +2,10 @@ import type { QueryClient } from '@tanstack/react-query'
 import { createRootRouteWithContext, createRoute, createRouter, Link } from '@tanstack/react-router'
 
 import { AdminLayout } from '@/admin-layout'
+import { defaultDealListQueryOptions, validateDealsSearch } from '@/lib/deals'
 import { defaultOfferQueueQueryOptions, validateQuotesSearch } from '@/lib/offers'
 import { queryClient } from '@/lib/queries'
-import { DealsPage, dealsQueryOptions } from '@/pages/deals'
+import { DealsPage } from '@/pages/deals'
 import { FarmerDetailPage, farmerDetailQueryOptions } from '@/pages/farmer-detail'
 import { FarmersPage, farmersQueryOptions } from '@/pages/farmers'
 import { QuotesPage } from '@/pages/quotes'
@@ -51,7 +52,8 @@ const dealsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/deals',
   component: DealsPage,
-  loader: ({ context }) => prime(context.queryClient.ensureQueryData(dealsQueryOptions)),
+  validateSearch: validateDealsSearch,
+  loader: ({ context }) => prime(context.queryClient.ensureQueryData(defaultDealListQueryOptions)),
 })
 
 const farmersRoute = createRoute({

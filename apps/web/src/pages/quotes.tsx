@@ -1,24 +1,18 @@
-import {
-  ArrowClockwiseIcon,
-  ArrowDownIcon,
-  ArrowUpIcon,
-  CaretDownIcon,
-  CaretUpDownIcon,
-  MagnifyingGlassIcon,
-} from '@phosphor-icons/react'
+import { ArrowDownIcon, ArrowUpIcon, CaretDownIcon, CaretUpDownIcon } from '@phosphor-icons/react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useNavigate, useSearch } from '@tanstack/react-router'
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 
 import { DatePicker } from '@/components/date-picker'
 import { FarmerCell, farmerLabel } from '@/components/farmer-cell'
 import { QuoteReviewPanel } from '@/components/quote-review-panel'
+import { RefreshStatus } from '@/components/refresh-status'
+import { SearchBox } from '@/components/search-box'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Input } from '@/components/ui/input'
-import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
 import { Label } from '@/components/ui/label'
 import {
   Table,
@@ -34,7 +28,6 @@ import {
   formatExpiry,
   formatPrice,
   formatSubmittedAt,
-  formatTimeForIndia,
   indianDateToIso,
 } from '@/lib/format'
 import {
@@ -71,47 +64,6 @@ const filterFields: Record<OfferFilterKey, { label: string; date?: boolean }> = 
 type FilterValues = Partial<Record<OfferFilterKey, string>>
 
 const noFilters: FilterValues = Object.fromEntries(offerFilterKeys.map((key) => [key, undefined]))
-
-/** Searches shortly after typing stops. `value` is the search in the URL. */
-function SearchBox({ value, onSearch }: { value: string; onSearch: (value: string) => void }) {
-  const [text, setText] = useState(value)
-  const lastSent = useRef(value)
-  const timer = useRef<number | undefined>(undefined)
-
-  // The URL changed from outside this box (Clear, or the menu link), so show what it says now.
-  useEffect(() => {
-    if (value === lastSent.current) return
-    window.clearTimeout(timer.current)
-    lastSent.current = value
-    setText(value)
-  }, [value])
-
-  useEffect(() => () => window.clearTimeout(timer.current), [])
-
-  return (
-    <InputGroup className="sm:w-72">
-      <InputGroupAddon>
-        <MagnifyingGlassIcon aria-hidden />
-      </InputGroupAddon>
-      <InputGroupInput
-        type="search"
-        placeholder="Name, phone, village or mandal"
-        aria-label="Search quotes by farmer"
-        maxLength={100}
-        value={text}
-        onChange={(event) => {
-          const next = event.target.value
-          setText(next)
-          window.clearTimeout(timer.current)
-          timer.current = window.setTimeout(() => {
-            lastSent.current = next.trim()
-            onSearch(next.trim())
-          }, 300)
-        }}
-      />
-    </InputGroup>
-  )
-}
 
 /** Dates are DD-MM-YYYY in the form and ISO in the URL. */
 function AdvancedFilters({ applied, onApply }: { applied: FilterValues; onApply: (filters: FilterValues) => void }) {
@@ -249,18 +201,12 @@ export function QuotesPage() {
           <h1 className="font-heading text-2xl">Quotes</h1>
           <p className="text-sm text-muted-foreground">Open a quote to see the details and accept or reject it.</p>
         </div>
-        <div className="flex items-center gap-1 text-sm text-muted-foreground tabular-nums">
-          {offersQuery.dataUpdatedAt ? `Updated ${formatTimeForIndia(offersQuery.dataUpdatedAt)}` : null}
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Refresh quotes"
-            disabled={offersQuery.isFetching}
-            onClick={() => void offersQuery.refetch()}
-          >
-            <ArrowClockwiseIcon className={offersQuery.isFetching ? 'animate-spin' : undefined} aria-hidden />
-          </Button>
-        </div>
+        <RefreshStatus
+          label="Refresh quotes"
+          updatedAt={offersQuery.dataUpdatedAt}
+          refreshing={offersQuery.isFetching}
+          onRefresh={() => void offersQuery.refetch()}
+        />
       </div>
 
       <Card>
@@ -287,7 +233,11 @@ export function QuotesPage() {
                 )
               })}
             </div>
-            <SearchBox value={search.q ?? ''} onSearch={(q) => updateSearch({ q: q || undefined })} />
+            <SearchBox
+              label="Search quotes by farmer"
+              value={search.q ?? ''}
+              onSearch={(q) => updateSearch({ q: q || undefined })}
+            />
           </div>
 
           <Collapsible className="border" open={filtersOpen} onOpenChange={setFiltersOpen}>
