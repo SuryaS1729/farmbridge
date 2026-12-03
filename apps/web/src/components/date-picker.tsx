@@ -42,10 +42,12 @@ type DatePickerProps = {
   placeholder?: string
   /** Disable days after today (India time). */
   disableFuture?: boolean
+  /** Disable days before today (India time). */
+  disablePast?: boolean
   className?: string
 }
 
-export function DatePicker({ id, value, onChange, placeholder = 'Pick a date', disableFuture, className }: DatePickerProps) {
+export function DatePicker({ id, value, onChange, placeholder = 'Pick a date', disableFuture, disablePast, className }: DatePickerProps) {
   const [open, setOpen] = useState(false)
   const selected = parseIndianDate(value)
   const today = todayInIndia()
@@ -70,8 +72,9 @@ export function DatePicker({ id, value, onChange, placeholder = 'Pick a date', d
           mode="single"
           selected={selected}
           defaultMonth={selected ?? today}
+          startMonth={disablePast ? today : undefined}
           endMonth={disableFuture ? today : undefined}
-          disabled={disableFuture ? { after: today } : undefined}
+          disabled={[...(disableFuture ? [{ after: today }] : []), ...(disablePast ? [{ before: today }] : [])]}
           onSelect={(date) => {
             // Clicking the selected day again clears it.
             onChange(date ? toIndianDate(date) : '')

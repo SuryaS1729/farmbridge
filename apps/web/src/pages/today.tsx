@@ -102,13 +102,13 @@ export function TodayPage() {
         label: plural(pickups.overdue, 'Overdue pickup', 'Overdue pickups'),
         hint: 'Record the collection or reschedule',
         urgent: true,
-        link: { to: '/deals', search: { stage: 'awaiting_collection' } },
+        link: { to: '/deals', search: {} },
       },
       {
         count: pickups.today,
         label: plural(pickups.today, 'Pickup today', 'Pickups today'),
         hint: 'Record the weight once collected',
-        link: { to: '/deals', search: { stage: 'awaiting_collection' } },
+        link: { to: '/deals', search: {} },
       },
     )
   }
@@ -130,8 +130,8 @@ export function TodayPage() {
     yourTasks.push({
       count: deals.to_schedule,
       label: plural(deals.to_schedule, 'Pickup to schedule', 'Pickups to schedule'),
-      hint: 'Location shared, no date set yet',
-      link: { to: '/deals', search: {} },
+      hint: 'Accepted without a pickup date',
+      link: { to: '/deals', search: { stage: 'to_schedule' } },
     })
     farmerTasks.push({
       count: deals.needs_location,

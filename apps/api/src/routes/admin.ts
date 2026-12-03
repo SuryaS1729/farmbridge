@@ -235,6 +235,8 @@ const rejectOfferSchema = z.object({
 // accepting would lock in terms they never saw.
 const acceptOfferSchema = z.object({
   expectedUpdatedAt: z.string().datetime({ offset: true }),
+  // Optional: the admin may accept before knowing when a driver is free.
+  pickupScheduledOn: calendarDateQuery.optional(),
 });
 
 routes.post("/api/admin/offers/:offerId/accept", async (c) => {
@@ -251,6 +253,11 @@ routes.post("/api/admin/offers/:offerId/accept", async (c) => {
     return c.json({ error: "Reload the quotes and try again." }, 400);
   }
   const expectedUpdatedAt = new Date(parsed.data.expectedUpdatedAt).getTime();
+  const { pickupScheduledOn } = parsed.data;
+  // ISO dates compare correctly as strings, so this is a plain calendar comparison.
+  if (pickupScheduledOn && pickupScheduledOn < getBusinessDate()) {
+    return c.json({ error: "The pickup date cannot be in the past." }, 400);
+  }
 
   return withVerifiedActor(c, ["admin"], async (db, actor) => {
     const result = await db.transaction(async (tx) => {
@@ -276,7 +283,11 @@ routes.post("/api/admin/offers/:offerId/accept", async (c) => {
       if (offer.updatedAt.getTime() !== expectedUpdatedAt) {
         return { kind: "changed" as const };
       }
+      if (pickupScheduledOn && !offer.pickupLocation) {
+        return { kind: "location_missing" as const };
+      }
 
+      const now = new Date();
       const [deal] = await tx
         .insert(deals)
         .values({
@@ -290,6 +301,9 @@ routes.post("/api/admin/offers/:offerId/accept", async (c) => {
           readyOn: offer.readyOn,
           // The address sent with the quote becomes the deal's pickup location.
           pickupLocation: offer.pickupLocation,
+          ...(pickupScheduledOn
+            ? { pickupScheduledOn, pickupScheduledAt: now, pickupScheduledBy: actor.id }
+            : {}),
         })
         .returning();
       await tx.update(offers).set({ status: "accepted" }).where(eq(offers.id, offer.id));
@@ -301,6 +315,16 @@ routes.post("/api/admin/offers/:offerId/accept", async (c) => {
         actorType: "admin",
         actorId: actor.id,
       });
+      if (pickupScheduledOn) {
+        await tx.insert(offerEvents).values({
+          offerId: offer.id,
+          eventType: "pickup_date_scheduled",
+          oldValues: { pickupScheduledOn: null },
+          newValues: { pickupScheduledOn },
+          actorType: "admin",
+          actorId: actor.id,
+        });
+      }
       return { kind: "accepted" as const, deal };
     });
 
@@ -309,6 +333,9 @@ routes.post("/api/admin/offers/:offerId/accept", async (c) => {
       return c.json({ error: "Only pending quotes can be accepted." }, 409);
     }
     if (result.kind === "expired") return c.json({ error: "This quote has expired." }, 410);
+    if (result.kind === "location_missing") {
+      return c.json({ error: "This quote has no pickup address, so accept it without a pickup date." }, 409);
+    }
     if (result.kind === "changed") {
       return c.json(
         {

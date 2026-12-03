@@ -142,7 +142,7 @@ function DealActions({ deal, onSchedule, onCollect }: DealActionsProps) {
 export function DealsPage() {
   const search = useSearch({ from: '/deals' })
   const navigate = useNavigate({ from: '/deals' })
-  const tab: DealTab = search.stage ?? 'to_schedule'
+  const tab: DealTab = search.stage ?? 'awaiting_collection'
   // The dialogs keep their own copy of the deal, because saving moves it out of the list on screen.
   const [pickupDeal, setPickupDeal] = useState<AdminDeal | null>(null)
   const [pickupDate, setPickupDate] = useState('')
@@ -253,7 +253,7 @@ export function DealsPage() {
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div className="grid gap-1">
           <h1 className="font-heading text-2xl">Deals</h1>
-          <p className="text-sm text-muted-foreground">Schedule pickups and record collections for accepted quotes.</p>
+          <p className="text-sm text-muted-foreground">Record collections and manage pickups for accepted quotes.</p>
         </div>
         <RefreshStatus
           label="Refresh deals"
@@ -273,7 +273,7 @@ export function DealsPage() {
                   size="sm"
                   variant={tab === item ? 'secondary' : 'ghost'}
                   aria-pressed={tab === item}
-                  onClick={() => updateSearch({ stage: item === 'to_schedule' ? undefined : item })}
+                  onClick={() => updateSearch({ stage: item === 'awaiting_collection' ? undefined : item })}
                 >
                   {stageLabels[item]}
                   {list ? <span className="text-muted-foreground tabular-nums">{list.counts[item]}</span> : null}

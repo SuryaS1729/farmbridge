@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
 
+import { DatePicker } from '@/components/date-picker'
 import { farmerLabel } from '@/components/farmer-cell'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
@@ -29,7 +30,13 @@ import { Label } from '@/components/ui/label'
 import { SheetContent } from '@/components/ui/sheet'
 import { Textarea } from '@/components/ui/textarea'
 import { apiRequest, getErrorMessage } from '@/lib/api'
-import { formatDateForIndia, formatExpiry, formatPrice, formatSubmittedAt } from '@/lib/format'
+import {
+  formatDateForIndia,
+  formatExpiry,
+  formatPrice,
+  formatSubmittedAt,
+  indianDateToIso,
+} from '@/lib/format'
 import type { AdminOffer } from '@/lib/offers'
 import { invalidateQueries, queryKeys } from '@/lib/queries'
 import { toastSuccess } from '@/lib/toast'
@@ -125,6 +132,9 @@ export function QuoteReviewPanel({ quoteId, offers, loading, onSelect }: QuoteRe
   const [decidedId, setDecidedId] = useState<string | null>(null)
   // The exact terms being confirmed. Background refreshes must not change them under the admin.
   const [acceptingOffer, setAcceptingOffer] = useState<AdminOffer | null>(null)
+  // DD-MM-YYYY, or '' to accept without a pickup date. Never prefilled: the farmer is told this
+  // date straight away, so it must be one the admin picked.
+  const [pickupDate, setPickupDate] = useState('')
   const [rejectingOffer, setRejectingOffer] = useState<AdminOffer | null>(null)
   const [rejectReason, setRejectReason] = useState('')
   const [decisionError, setDecisionError] = useState<string | null>(null)
@@ -140,10 +150,10 @@ export function QuoteReviewPanel({ quoteId, offers, loading, onSelect }: QuoteRe
   // never shows the old row after "Saving…" clears. ['farmers'] also covers every farmer detail page.
   const acceptMutation = useMutation({
     // updatedAt as shown on screen: the API refuses if the farmer revised the quote since.
-    mutationFn: (target: AdminOffer) =>
+    mutationFn: ({ target, pickupScheduledOn }: { target: AdminOffer; pickupScheduledOn?: string }) =>
       apiRequest(`/api/admin/offers/${target.id}/accept`, {
         method: 'POST',
-        body: { expectedUpdatedAt: target.updatedAt },
+        body: { expectedUpdatedAt: target.updatedAt, pickupScheduledOn },
       }),
     onSuccess: () => invalidateQueries(queryKeys.offers, queryKeys.deals, queryKeys.farmers),
     // A refused accept usually means the quote changed or expired: reload so the admin sees the latest.
@@ -169,14 +179,20 @@ export function QuoteReviewPanel({ quoteId, offers, loading, onSelect }: QuoteRe
   // Validation messages and API errors share one message slot, so the
   // handlers below use mutateAsync and route failures into that slot.
   async function acceptOffer(target: AdminOffer) {
+    const pickupScheduledOn = indianDateToIso(pickupDate) ?? undefined
     const next = nextQuoteId(target)
     setDecisionError(null)
     setDecidedId(target.id)
     try {
-      await acceptMutation.mutateAsync(target)
+      await acceptMutation.mutateAsync({ target, pickupScheduledOn })
       setAcceptingOffer(null)
       onSelect(next)
-      toastSuccess(`Accepted ${farmerLabel(target)}’s quote. The new deal is on the Deals page.`)
+      const followUp = pickupScheduledOn
+        ? `Pickup set for ${formatDateForIndia(pickupScheduledOn)}.`
+        : target.pickupLocation
+          ? 'Set a pickup date on the Deals page.'
+          : 'The farmer still needs to add a pickup location.'
+      toastSuccess(`Accepted ${farmerLabel(target)}’s quote. ${followUp}`)
     } catch (requestError) {
       setDecidedId(null)
       setDecisionError(getErrorMessage(requestError))
@@ -189,6 +205,8 @@ export function QuoteReviewPanel({ quoteId, offers, loading, onSelect }: QuoteRe
         .filter((candidate) => candidate.id === target.id)
         .reduce((newest, candidate) => (candidate.updatedAt > newest.updatedAt ? candidate : newest), target)
       setAcceptingOffer(latest)
+      // The date was picked for the old terms, so have the admin pick again if the quote changed.
+      if (latest !== target) setPickupDate('')
     }
   }
 
@@ -212,6 +230,7 @@ export function QuoteReviewPanel({ quoteId, offers, loading, onSelect }: QuoteRe
     }
   }
 
+  const pickupIso = indianDateToIso(pickupDate)
   const expiry = offer ? formatExpiry(offer.expiresAt, now) : null
   const place = offer ? [offer.farmerVillage, offer.farmerMandal].filter(Boolean).join(', ') : ''
 
@@ -343,6 +362,7 @@ export function QuoteReviewPanel({ quoteId, offers, loading, onSelect }: QuoteRe
                   disabled={deciding || !found}
                   onClick={() => {
                     setDecisionError(null)
+                    setPickupDate('')
                     setAcceptingOffer(offer)
                   }}
                 >
@@ -382,6 +402,38 @@ export function QuoteReviewPanel({ quoteId, offers, loading, onSelect }: QuoteRe
                   <dt className="text-muted-foreground">Ready date</dt>
                   <dd className="text-right tabular-nums">{formatDateForIndia(acceptingOffer.readyOn)}</dd>
                 </dl>
+                {acceptingOffer.pickupLocation ? (
+                  <div className="grid gap-2 text-sm">
+                    <Label htmlFor="accept-pickup-date">
+                      Pickup date <span className="text-muted-foreground">(optional)</span>
+                    </Label>
+                    <div className="flex gap-2">
+                      <DatePicker
+                        id="accept-pickup-date"
+                        className="w-auto flex-1"
+                        placeholder="No date picked"
+                        disablePast
+                        value={pickupDate}
+                        onChange={setPickupDate}
+                      />
+                      {pickupDate ? (
+                        <Button type="button" variant="ghost" disabled={deciding} onClick={() => setPickupDate('')}>
+                          Clear
+                        </Button>
+                      ) : null}
+                    </div>
+                    {pickupIso && pickupIso < acceptingOffer.readyOn ? (
+                      <p className="font-medium text-destructive" role="status">
+                        This is before the farmer’s ready date. Check with them first.
+                      </p>
+                    ) : null}
+                    <p className="text-muted-foreground">Pickup from: {acceptingOffer.pickupLocation}</p>
+                  </div>
+                ) : (
+                  <p className="text-sm text-muted-foreground">
+                    This quote has no pickup address. You can set a date once the farmer adds one in the app.
+                  </p>
+                )}
                 {decisionError ? <p className="text-sm text-destructive" role="alert">{decisionError}</p> : null}
                 <AlertDialogFooter>
                   <AlertDialogCancel disabled={deciding}>Cancel</AlertDialogCancel>
@@ -389,7 +441,11 @@ export function QuoteReviewPanel({ quoteId, offers, loading, onSelect }: QuoteRe
                     disabled={deciding || acceptingOffer.status !== 'pending'}
                     onClick={() => void acceptOffer(acceptingOffer)}
                   >
-                    {acceptMutation.isPending ? 'Accepting…' : 'Accept & create deal'}
+                    {acceptMutation.isPending
+                      ? 'Accepting…'
+                      : pickupIso
+                        ? 'Accept & schedule pickup'
+                        : 'Accept without a date'}
                   </AlertDialogAction>
                 </AlertDialogFooter>
               </>

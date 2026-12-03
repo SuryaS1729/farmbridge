@@ -41,16 +41,16 @@ type DealList = {
   deals: AdminDeal[]
 }
 
-/** The Deals page's URL. A missing stage means the default, deals to schedule. */
+/** The Deals page's URL. A missing stage means the default, awaiting collection. */
 export type DealsSearch = {
-  stage?: Exclude<DealTab, 'to_schedule'>
+  stage?: Exclude<DealTab, 'awaiting_collection'>
   q?: string
 }
 
 /** Keeps only known values, so a mistyped link falls back to the default view. */
 export function validateDealsSearch(raw: Record<string, unknown>): DealsSearch {
   const search: DealsSearch = {}
-  const stages = ['needs_location', 'awaiting_collection', 'collected', 'all'] as const
+  const stages = ['needs_location', 'to_schedule', 'collected', 'all'] as const
   const stage = stages.find((item) => item === raw.stage)
   if (stage) search.stage = stage
   // The router parses a bare number in the URL as a number.
@@ -60,7 +60,7 @@ export function validateDealsSearch(raw: Record<string, unknown>): DealsSearch {
 }
 
 export function dealListQueryOptions(search: DealsSearch) {
-  const params: Record<string, string> = { stage: search.stage ?? 'to_schedule' }
+  const params: Record<string, string> = { stage: search.stage ?? 'awaiting_collection' }
   if (search.q) params.q = search.q
   return queryOptions({
     queryKey: queryKeys.dealList(params),
