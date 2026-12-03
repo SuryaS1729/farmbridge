@@ -9,7 +9,7 @@ import Animated, {
   type SharedValue,
 } from "react-native-reanimated";
 
-import { Fonts, Space } from "@/constants/theme";
+import { Fonts, Radius, Space } from "@/constants/theme";
 import { useTheme } from "@/hooks/use-theme";
 
 // Reanimated follows the phone's "reduce motion" setting by default, so this jumps instead.
@@ -128,14 +128,14 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     padding: 2,
     borderWidth: 1,
-    borderRadius: 8,
+    borderRadius: Radius.control + 2,
   },
   thumb: {
     position: "absolute",
     top: 2,
     bottom: 2,
     left: 0,
-    borderRadius: 6,
+    borderRadius: Radius.control,
   },
   segment: {
     minWidth: 38,

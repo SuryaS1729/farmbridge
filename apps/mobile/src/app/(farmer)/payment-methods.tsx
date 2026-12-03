@@ -272,7 +272,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     padding: 3,
     borderWidth: 1,
-    borderRadius: Radius.card,
+    borderRadius: Radius.control + 3,
   },
   toggleButton: {
     flex: 1,

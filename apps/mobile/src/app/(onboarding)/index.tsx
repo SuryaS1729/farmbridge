@@ -34,7 +34,7 @@ import { InputField } from "@/components/ui/input-field";
 import { StepProgress } from "@/components/ui/step-progress";
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
-import { Space } from "@/constants/theme";
+import { Radius, Space } from "@/constants/theme";
 import { useTheme } from "@/hooks/use-theme";
 import { authClient } from "@/lib/auth-client";
 import { createAddress, type AddressInput } from "@/lib/farmbridge-api";
@@ -412,7 +412,7 @@ const styles = StyleSheet.create({
     paddingTop: Space.four,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
-  savedAddress: { gap: Space.half, padding: Space.three, borderWidth: 1, borderRadius: 8 },
+  savedAddress: { gap: Space.half, padding: Space.three, borderWidth: 1, borderRadius: Radius.control },
   actions: { gap: Space.three },
   actionRow: { flexDirection: "row", gap: Space.three },
   backAction: { flex: 1 },

@@ -116,8 +116,8 @@ export const Space = {
 /** Small set of shared corner radii from the brand guide. */
 export const Radius = {
   chip: 3,
-  control: 6,
-  card: 8,
+  control: 10,
+  card: 16,
   round: 999,
 } as const;
 
