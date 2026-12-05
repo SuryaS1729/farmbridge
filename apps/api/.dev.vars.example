@@ -1,2 +1,6 @@
 BETTER_AUTH_SECRET=replace-with-a-local-development-secret
 ADMIN_PHONE_NUMBER=+91XXXXXXXXXX
+
+# 32 random bytes, base64. Generate with: openssl rand -base64 32
+# Losing this key makes saved bank account numbers unreadable.
+BANK_DETAILS_ENCRYPTION_KEY=

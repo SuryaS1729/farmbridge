@@ -116,6 +116,87 @@ export const farmerAddresses = pgTable(
   ],
 );
 
+// Restricted data: where the admin sends a farmer's money. The account number
+// is encrypted by the API before it reaches the database (see
+// lib/bank-details-crypto.ts); only the last four digits are stored in clear.
+export const farmerBankDetails = pgTable(
+  "farmer_bank_details",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    farmerId: uuid("farmer_id")
+      .notNull()
+      .unique()
+      .references(() => farmerProfile.id, { onDelete: "cascade" }),
+    accountHolderName: text("account_holder_name").notNull(),
+    accountNumberEncrypted: text("account_number_encrypted").notNull(),
+    accountNumberLast4: char("account_number_last4", { length: 4 }).notNull(),
+    ifsc: char("ifsc", { length: 11 }).notNull(),
+    bankName: text("bank_name"),
+    branchName: text("branch_name"),
+    upiId: text("upi_id"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    check(
+      "farmer_bank_details_holder_name_length_check",
+      sql`length(trim(${table.accountHolderName})) between 2 and 100`,
+    ),
+    check(
+      "farmer_bank_details_last4_check",
+      sql`${table.accountNumberLast4} ~ '^[0-9]{4}$'`,
+    ),
+    check(
+      "farmer_bank_details_ifsc_check",
+      sql`${table.ifsc} ~ '^[A-Z]{4}0[A-Z0-9]{6}$'`,
+    ),
+  ],
+);
+
+// Who saved, changed or revealed a farmer's bank details, and when.
+// Never holds the account number itself.
+export const farmerBankDetailEvents = pgTable(
+  "farmer_bank_detail_events",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    farmerId: uuid("farmer_id")
+      .notNull()
+      .references(() => farmerProfile.id, { onDelete: "cascade" }),
+    eventType: text("event_type", {
+      enum: ["created", "updated", "revealed"],
+    }).notNull(),
+    // For "updated": the previous last four digits, so a changed account
+    // can be shown to the admin before a payment goes out.
+    previousAccountNumberLast4: char("previous_account_number_last4", { length: 4 }),
+    actorType: text("actor_type", { enum: ["farmer", "admin"] }).notNull(),
+    actorId: text("actor_id")
+      .notNull()
+      .references(() => user.id),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    check(
+      "farmer_bank_detail_events_event_type_check",
+      sql`${table.eventType} IN ('created', 'updated', 'revealed')`,
+    ),
+    check(
+      "farmer_bank_detail_events_actor_type_check",
+      sql`${table.actorType} IN ('farmer', 'admin')`,
+    ),
+    index("farmer_bank_detail_events_history_idx").on(
+      table.farmerId,
+      table.createdAt.desc(),
+    ),
+  ],
+);
+
 export const commodities = pgTable(
   "commodities",
   {
