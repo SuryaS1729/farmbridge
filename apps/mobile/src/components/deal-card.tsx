@@ -6,7 +6,7 @@ import { Icon } from "@/components/ui/icon";
 import { ThemedText } from "@/components/themed-text";
 import { Radius, Space } from "@/constants/theme";
 import { useTheme } from "@/hooks/use-theme";
-import { describeDeal, type DealSummary, type FarmerDeal } from "@/lib/deals";
+import { dealTotal, describeDeal, type DealSummary, type FarmerDeal } from "@/lib/deals";
 import { formatPricePerKg, formatQuantity } from "@/lib/farmbridge-api";
 
 export function DealStagePill({ summary }: { summary: DealSummary }) {
@@ -24,6 +24,7 @@ export function DealStagePill({ summary }: { summary: DealSummary }) {
 export function DealCard({ deal }: { deal: FarmerDeal }) {
   const theme = useTheme();
   const summary = describeDeal(deal);
+  const total = dealTotal(deal);
 
   return (
     <Pressable
@@ -44,6 +45,11 @@ export function DealCard({ deal }: { deal: FarmerDeal }) {
               <ThemedText type="smallBold">
                 {formatQuantity(deal.dealQuantityQuintals, deal.dealQuantityKg)} at ₹
                 {formatPricePerKg(deal.dealOfferedPricePerKg)}/kg
+              </ThemedText>
+            ) : null}
+            {total ? (
+              <ThemedText type="smallBold">
+                {total.label}: {total.value}
               </ThemedText>
             ) : null}
             <ThemedText themeColor="textSecondary">{summary.message}</ThemedText>

@@ -2,6 +2,7 @@ import {
   dealStage,
   formatDateForIndia,
   formatQuantity,
+  formatRupees,
   todayInIndia,
   type FarmerOffer,
 } from "@/lib/farmbridge-api";
@@ -16,6 +17,18 @@ export function isDeal(quote: FarmerOffer): quote is FarmerDeal {
 /** Calendar date in India for an API timestamp, as DD-MM-YYYY. */
 export function formatTimestampDate(value: string) {
   return formatDateForIndia(todayInIndia(new Date(value)));
+}
+
+/**
+ * What the cocoa is worth at the agreed price. It is an estimate from the agreed
+ * quantity until the driver's scale weight is recorded. Null for a cancelled deal.
+ */
+export function dealTotal(deal: FarmerDeal): { label: string; value: string } | null {
+  if (deal.dealStatus === "cancelled") return null;
+  const weighed = deal.collectedOn !== null && deal.collectedWeightKg !== null;
+  const total = Number(deal.dealOfferedPricePerKg) * Number(weighed ? deal.collectedWeightKg : deal.dealQuantityKg);
+  if (!Number.isFinite(total) || total <= 0) return null;
+  return { label: weighed ? "Total price" : "Estimated total", value: formatRupees(total) };
 }
 
 export type DealSummary = {

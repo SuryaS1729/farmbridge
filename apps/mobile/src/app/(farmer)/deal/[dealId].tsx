@@ -17,12 +17,13 @@ import { ThemedView } from "@/components/themed-view";
 import { Space } from "@/constants/theme";
 import { useRefreshOnFocus } from "@/hooks/use-refresh-on-focus";
 import { useTheme } from "@/hooks/use-theme";
-import { dealSteps, describeDeal, isDeal, type FarmerDeal } from "@/lib/deals";
+import { dealSteps, dealTotal, describeDeal, isDeal, type FarmerDeal } from "@/lib/deals";
 import { formatDateForIndia, formatPricePerKg, formatQuantity } from "@/lib/farmbridge-api";
 import { loadState, queryKeys, quotesQuery } from "@/lib/queries";
 
 function DealStatus({ deal }: { deal: FarmerDeal }) {
   const summary = describeDeal(deal);
+  const total = dealTotal(deal);
   const needsAddress = !deal.pickupLocation && deal.dealStatus === "open" && !deal.collectedOn;
 
   const progress = (
@@ -48,6 +49,12 @@ function DealStatus({ deal }: { deal: FarmerDeal }) {
       {needsAddress ? [address, progress] : [progress, address]}
 
       <Card style={styles.terms}>
+        {total ? (
+          <View>
+            <ThemedText type="label" themeColor="textSecondary">{total.label}</ThemedText>
+            <ThemedText type="price">{total.value}</ThemedText>
+          </View>
+        ) : null}
         <ThemedText type="label" themeColor="textSecondary">AGREED TERMS</ThemedText>
         <View>
           {deal.dealOfferedPricePerKg ? (
@@ -71,9 +78,13 @@ function DealStatus({ deal }: { deal: FarmerDeal }) {
           {deal.dealReadyOn ? <DetailRow label="Ready from" value={formatDateForIndia(deal.dealReadyOn)} /> : null}
         </View>
         <ThemedText type="small" themeColor="textSecondary">
-          {deal.collectedOn
-            ? "The collected weight is from the scale and may differ from the quantity in your quote."
-            : "These terms won't change, even if the daily price does."}
+          {deal.dealStatus === "cancelled"
+            ? "These were the terms before the deal was cancelled."
+            : deal.collectedOn
+              ? deal.collectedWeightKg
+                ? "The total uses the weight from the scale, which may differ from the quantity in your quote."
+                : "The total uses the quantity in your quote, because no scale weight was recorded."
+              : "The agreed price won't change, even if the daily price does. The total depends on the weight at pickup."}
         </ThemedText>
       </Card>
     </>
