@@ -4,6 +4,7 @@ import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
 
 import { PriceDialog } from '@/components/price-dialog'
+import { PriceHistoryCard } from '@/components/price-history-card'
 import { RefreshStatus } from '@/components/refresh-status'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -193,6 +194,8 @@ export function TodayPage() {
           </CardContent>
         </Card>
       ) : null}
+
+      <PriceHistoryCard />
 
       {openTasks.length > 0 ? (
         <TaskCard title="Needs you" description="Most urgent first." tasks={openTasks} />

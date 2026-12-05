@@ -118,7 +118,7 @@ function PriceForm({ today, onPublished }: { today: TodayPrice; onPublished: () 
     mutationFn: (body: { priceUnit: PriceUnit; basePrice: string }) =>
       apiRequest('/api/admin/prices/today', { method: 'POST', body }),
     // A new price can flag pending quotes for revision, so offers and farmer histories change too.
-    onSuccess: () => invalidateQueries(queryKeys.todayPrice, queryKeys.offers, queryKeys.farmers),
+    onSuccess: () => invalidateQueries(queryKeys.prices, queryKeys.offers, queryKeys.farmers),
   })
 
   // Submitting the form only opens the confirm dialog; the price is sent from there.

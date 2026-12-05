@@ -16,7 +16,10 @@ export const queryKeys = {
   farmers: ['farmers'] as const,
   farmer: (farmerId: string) => ['farmers', farmerId] as const,
   farmerBankDetails: (farmerId: string) => ['farmers', farmerId, 'bankDetails'] as const,
+  /** Prefix for today's price and every history range; invalidate after publishing. */
+  prices: ['price'] as const,
   todayPrice: ['price', 'today'] as const,
+  priceHistory: (range: string) => ['price', 'history', range] as const,
   /** Prefix for every offer queue; invalidate this to refresh all status/filter combinations. */
   offers: ['offers'] as const,
   offerQueue: (status: string, params: Record<string, string>) => ['offers', status, params] as const,

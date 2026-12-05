@@ -145,6 +145,21 @@ export function getTodayPrice() {
   return request<TodayPriceResponse>("/api/prices/today", { method: "GET" });
 }
 
+export type PriceHistoryRange = "week" | "month" | "year";
+
+export type PriceHistoryResponse = {
+  range: PriceHistoryRange;
+  /** First and last day of the range, ISO `YYYY-MM-DD`. */
+  from: string;
+  to: string;
+  /** Published prices, oldest first; days with no price are left out. */
+  points: { businessDate: string; basePricePerKg: string }[];
+};
+
+export function getPriceHistory(range: PriceHistoryRange) {
+  return request<PriceHistoryResponse>(`/api/prices/history?range=${range}`, { method: "GET" });
+}
+
 export function submitQuote(input: QuoteInput) {
   return request<{ offer: SubmittedOffer }>("/api/offers", {
     method: "POST",

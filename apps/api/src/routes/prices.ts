@@ -1,4 +1,4 @@
-import { and, eq, lt } from "drizzle-orm";
+import { and, asc, eq, gte, lt, lte } from "drizzle-orm";
 import { Hono } from "hono";
 
 import { getBusinessDate } from "../lib/business-date";
@@ -46,6 +46,47 @@ routes.get("/api/prices/today", (c) =>
     });
   }),
 );
+
+// How far back each price-history range reaches, in days (today included).
+const HISTORY_RANGE_DAYS = { week: 7, month: 30, year: 365 } as const;
+type HistoryRange = keyof typeof HISTORY_RANGE_DAYS;
+
+function daysBefore(isoDate: string, days: number) {
+  const date = new Date(`${isoDate}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() - days);
+  return date.toISOString().slice(0, 10);
+}
+
+/** Published cocoa prices for the last week, month or year, oldest first. Days with no price are left out. */
+routes.get("/api/prices/history", async (c) => {
+  const range = c.req.query("range") ?? "month";
+  if (!(range in HISTORY_RANGE_DAYS)) {
+    return c.json({ error: "range must be week, month or year." }, 400);
+  }
+
+  return withVerifiedActor(c, ["farmer", "admin"], async (db) => {
+    const businessDate = getBusinessDate();
+    const from = daysBefore(businessDate, HISTORY_RANGE_DAYS[range as HistoryRange] - 1);
+    const points = await db
+      .select({
+        businessDate: dailyPrices.businessDate,
+        basePricePerKg: dailyPrices.basePricePerKg,
+      })
+      .from(dailyPrices)
+      .innerJoin(commodities, eq(dailyPrices.commodityId, commodities.id))
+      .where(
+        and(
+          eq(commodities.name, "Cocoa"),
+          eq(dailyPrices.status, "published"),
+          gte(dailyPrices.businessDate, from),
+          lte(dailyPrices.businessDate, businessDate),
+        ),
+      )
+      .orderBy(asc(dailyPrices.businessDate));
+
+    return c.json({ range, from, to: businessDate, points });
+  });
+});
 
 routes.post("/api/admin/prices/today", async (c) => {
   let body: unknown;

@@ -5,7 +5,9 @@ import {
   getBankDetails,
   getFarmerProfile,
   getMyQuotes,
+  getPriceHistory,
   getTodayPrice,
+  type PriceHistoryRange,
 } from '@/lib/farmbridge-api';
 
 /** One cache entry per kind of data, shared by every screen that shows it. */
@@ -15,6 +17,7 @@ export const queryKeys = {
   addresses: ['addresses'] as const,
   quotes: ['quotes'] as const,
   bankDetails: ['bankDetails'] as const,
+  priceHistory: (range: PriceHistoryRange) => ['price', 'history', range] as const,
 };
 
 export const todayPriceQuery = queryOptions({
@@ -24,6 +27,14 @@ export const todayPriceQuery = queryOptions({
   // TanStack pauses this when the app is in the background (focusManager) or offline (onlineManager).
   refetchInterval: 60_000,
 });
+
+/** Past prices change only when today's is published, so a few minutes' cache is plenty. */
+export const priceHistoryQuery = (range: PriceHistoryRange) =>
+  queryOptions({
+    queryKey: queryKeys.priceHistory(range),
+    queryFn: () => getPriceHistory(range),
+    staleTime: 5 * 60_000,
+  });
 
 export const profileQuery = queryOptions({
   queryKey: queryKeys.profile,

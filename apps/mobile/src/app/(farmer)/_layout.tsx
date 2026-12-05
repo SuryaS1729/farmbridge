@@ -6,6 +6,7 @@ export default function FarmerLayout() {
       <Stack.Screen name="(tabs)" />
       <Stack.Screen name="quote" />
       <Stack.Screen name="my-quotes" />
+      <Stack.Screen name="price-history" />
       <Stack.Screen name="deal/[dealId]" />
       <Stack.Screen name="farm-details" />
       <Stack.Screen name="profile" />

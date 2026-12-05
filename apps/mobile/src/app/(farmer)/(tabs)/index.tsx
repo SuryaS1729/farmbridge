@@ -107,6 +107,17 @@ export default function FarmerHomeScreen() {
           </Pressable>
         </LivePriceCard>
 
+        <Pressable
+          accessibilityRole="link"
+          onPress={() => router.push({ pathname: "/price-history", params: { unit: priceUnit } })}
+          hitSlop={8}
+          style={({ pressed }) => [styles.historyLink, pressed && styles.pressed]}
+        >
+          <ThemedText type="smallBold" style={[styles.historyLinkText, { color: theme.accent }]}>
+            Price history
+          </ThemedText>
+        </Pressable>
+
         {activeDeals.map((deal) => (
           <DealCard key={deal.dealId} deal={deal} />
         ))}
@@ -177,6 +188,14 @@ const styles = StyleSheet.create({
   priceCard: {
     gap: Space.three,
     padding: Space.four,
+  },
+  historyLink: {
+    alignSelf: "flex-start",
+    // Sits close under the price card it belongs to, against the page's section gap.
+    marginTop: -Space.three,
+  },
+  historyLinkText: {
+    textDecorationLine: "underline",
   },
   quotesLink: {
     flexDirection: "row",
