@@ -10,9 +10,6 @@ import { Palette, Space } from "@/constants/theme";
 
 // The picture's own size, so it keeps its shape on every phone.
 const IMAGE_ASPECT = 941 / 1672;
-// The plain cream the picture fades into at the bottom; the page uses it too, so the
-// picture runs into the page with no seam on taller phones.
-const CREAM = "#F1E9DF";
 
 /**
  * The first screen a signed-out person sees. The picture is light, so the screen
@@ -58,7 +55,8 @@ export default function WelcomeScreen() {
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: CREAM,
+    // The cream the picture fades into, so it runs into the page with no seam on tall phones.
+    backgroundColor: Palette.cream,
   },
   content: {
     position: "absolute",

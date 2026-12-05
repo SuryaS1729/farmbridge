@@ -1,31 +1,40 @@
-import { useState } from "react";
+import { router } from "expo-router";
+import { useEffect, useRef, useState } from "react";
 import {
+  BackHandler,
   Pressable,
   StyleSheet,
   TextInput,
   View,
 } from "react-native";
-import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
-import { OtpInput } from "react-native-otp-entry";
+import { KeyboardStickyView } from "react-native-keyboard-controller";
+import { OtpInput, type OtpInputRef } from "react-native-otp-entry";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { FieldError } from "@/components/form-errors";
 import { Button } from "@/components/ui/button";
+import { Icon } from "@/components/ui/icon";
 import { ThemedText } from "@/components/themed-text";
-import { ThemedView } from "@/components/themed-view";
-import { Fonts, Radius, Space } from "@/constants/theme";
+import { Fonts, Palette, Radius, Space } from "@/constants/theme";
+import { useColorScheme } from "@/hooks/use-color-scheme";
 import { useTheme } from "@/hooks/use-theme";
 import { authClient } from "@/lib/auth-client";
 
 const OTP_LENGTH = 6;
-// Keep the main button under the input above the keyboard too: the form gap, the button
-// (52 tall) and a little air.
-const BUTTON_BELOW_INPUT = Space.three + 52 + Space.four;
 const PHONE_LENGTH = 10;
+const RESEND_AFTER_SECONDS = 30;
+const CONNECTION_ERROR =
+  "Could not reach Farmbridge. Check your connection and try again.";
+
+function formatPhone(digits: string) {
+  return digits.length > 5 ? `${digits.slice(0, 5)} ${digits.slice(5)}` : digits;
+}
 
 export default function SignInScreen() {
   const theme = useTheme();
+  const scheme = useColorScheme();
   const insets = useSafeAreaInsets();
+  const otpRef = useRef<OtpInputRef>(null);
 
   const [phoneDigits, setPhoneDigits] = useState("");
   const [code, setCode] = useState("");
@@ -33,8 +42,28 @@ export default function SignInScreen() {
   const [sending, setSending] = useState(false);
   const [verifying, setVerifying] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [resendIn, setResendIn] = useState(0);
 
   const fullPhoneNumber = `+91${phoneDigits}`;
+  // Light mode matches the welcome screen's cream, so moving between them is seamless.
+  const background = scheme === "dark" ? theme.background : Palette.cream;
+
+  // Counts down to when another code may be sent.
+  useEffect(() => {
+    if (resendIn <= 0) return;
+    const timer = setTimeout(() => setResendIn((s) => s - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [resendIn]);
+
+  // On the code step, Android's back goes to the number step, like the arrow.
+  useEffect(() => {
+    if (!otpSent) return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      changeNumber();
+      return true;
+    });
+    return () => sub.remove();
+  }, [otpSent]);
 
   async function sendCode() {
     if (phoneDigits.length !== PHONE_LENGTH) {
@@ -56,18 +85,18 @@ export default function SignInScreen() {
       }
 
       setCode("");
+      otpRef.current?.clear();
       setOtpSent(true);
+      setResendIn(RESEND_AFTER_SECONDS);
     } catch {
-      setError(
-        "Could not reach Farmbridge. Check your connection and try again.",
-      );
+      setError(CONNECTION_ERROR);
     } finally {
       setSending(false);
     }
   }
 
-  async function verifyCode() {
-    if (code.length !== OTP_LENGTH) {
+  async function verifyCode(value: string) {
+    if (value.length !== OTP_LENGTH) {
       setError(`Enter the ${OTP_LENGTH}-digit code.`);
       return;
     }
@@ -78,20 +107,20 @@ export default function SignInScreen() {
     try {
       const { error: verifyError } = await authClient.phoneNumber.verify({
         phoneNumber: fullPhoneNumber,
-        code,
+        code: value,
       });
 
       if (verifyError) {
         setError(verifyError.message ?? "Could not verify the code.");
+        // Empty the boxes so the next try starts clean; the error stays shown.
+        setCode("");
+        otpRef.current?.clear();
+        otpRef.current?.focus();
         return;
       }
-
-      setCode("");
-      setOtpSent(false);
+      // Signed in: the root layout swaps this screen out.
     } catch {
-      setError(
-        "Could not reach Farmbridge. Check your connection and try again.",
-      );
+      setError(CONNECTION_ERROR);
     } finally {
       setVerifying(false);
     }
@@ -103,111 +132,102 @@ export default function SignInScreen() {
     setError(null);
   }
 
+  function goBack() {
+    if (otpSent) {
+      changeNumber();
+    } else if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace("/");
+    }
+  }
+
   return (
-    <ThemedView style={styles.screen}>
-      {/* Scrolls the number box or code cells, and the button under them, above the keyboard. */}
-      <KeyboardAwareScrollView
-        bottomOffset={BUTTON_BELOW_INPUT}
-        contentContainerStyle={[
-          styles.scrollContent,
-          {
-            paddingTop: insets.top + Space.four,
-            paddingBottom: insets.bottom + Space.four,
-          },
-        ]}
-        keyboardShouldPersistTaps="handled"
-      >
-        <View style={styles.content}>
-          <View style={styles.brandBar}>
-            <ThemedText type="smallBold" style={styles.wordmark}>
-              FARMBRIDGE
-            </ThemedText>
-            <ThemedText type="label" themeColor="textSecondary">
-              ANDHRA PRADESH
-            </ThemedText>
-          </View>
+    <View style={[styles.screen, { backgroundColor: background, paddingTop: insets.top }]}>
+      <View style={styles.header}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={otpSent ? "Change number" : "Back"}
+          onPress={goBack}
+          hitSlop={8}
+          style={styles.backButton}
+        >
+          <Icon name="arrowBack" color={theme.text} />
+        </Pressable>
+      </View>
 
-          <View style={styles.intro}>
-            <ThemedText type="label" themeColor="textSecondary">
-              {otpSent
-                ? "PHONE SIGN-IN · STEP 2 OF 2"
-                : "PHONE SIGN-IN · COCOA"}
-            </ThemedText>
-            <ThemedText type="title">
-              {otpSent
-                ? "Enter the code we just texted."
-                : "Sign in to sell your cocoa."}
-            </ThemedText>
-            <ThemedText themeColor="textSecondary">
-              {otpSent
-                ? `Sent to +91 ${phoneDigits}. Six digits, valid for five minutes.`
-                : "No password. We text a six-digit code. Farmers and the buying team use the same sign-in."}
-            </ThemedText>
-          </View>
-
-          {otpSent ? (
-            <View style={styles.form}>
-              <View style={styles.labelRow}>
-                <ThemedText type="label" themeColor="textSecondary">
-                  SIX-DIGIT CODE
+      <View style={styles.body}>
+        {otpSent ? (
+          <>
+            <View style={styles.intro}>
+              <ThemedText type="title">Enter the 6-digit code</ThemedText>
+              <View style={styles.sentTo}>
+                <ThemedText themeColor="textSecondary">
+                  Sent to +91 {formatPhone(phoneDigits)}
                 </ThemedText>
-                <ThemedText type="label" themeColor="textSecondary">
-                  SMS · 5 MIN
-                </ThemedText>
+                <Pressable onPress={changeNumber} disabled={verifying} hitSlop={8}>
+                  <ThemedText type="smallBold" style={{ color: theme.accent }}>
+                    Change
+                  </ThemedText>
+                </Pressable>
               </View>
+            </View>
 
+            <View style={styles.field}>
               <OtpInput
+                ref={otpRef}
                 numberOfDigits={OTP_LENGTH}
                 type="numeric"
                 autoFocus
                 disabled={verifying}
                 onTextChange={(text) => {
                   setCode(text);
-                  setError(null);
+                  // Clearing the boxes after a wrong code must not hide its error.
+                  if (text) setError(null);
                 }}
-                focusColor={theme.text}
+                onFilled={(text) => void verifyCode(text)}
+                focusColor={theme.accent}
                 theme={{
                   containerStyle: styles.otpContainer,
                   pinCodeContainerStyle: {
                     ...styles.otpCell,
-                    borderColor: theme.border,
+                    borderColor: error ? theme.danger : theme.border,
                     backgroundColor: theme.backgroundElement,
                   },
-                  focusedPinCodeContainerStyle: { borderColor: theme.text },
+                  focusedPinCodeContainerStyle: { borderColor: theme.accent },
                   filledPinCodeContainerStyle: { borderColor: theme.text },
                   pinCodeTextStyle: {
                     color: theme.text,
                     fontFamily: Fonts?.mono,
-                    fontSize: 20,
+                    fontSize: 22,
                   },
-                  focusStickStyle: { backgroundColor: theme.text },
+                  focusStickStyle: { backgroundColor: theme.accent },
                 }}
               />
               <FieldError message={error} />
-
-              <Button
-                label="Verify and continue  →"
-                onPress={verifyCode}
-                loading={verifying}
-                disabled={code.length !== OTP_LENGTH}
-              />
-
-              <View style={styles.inlineActions}>
-                <Pressable onPress={sendCode} disabled={sending}>
-                  <ThemedText type="label" themeColor="textSecondary">
-                    {sending ? "SENDING CODE…" : "RESEND CODE"}
+              {resendIn > 0 ? (
+                <ThemedText type="small" themeColor="textSecondary">
+                  Resend code in 0:{String(resendIn).padStart(2, "0")}
+                </ThemedText>
+              ) : (
+                <Pressable onPress={sendCode} disabled={sending} hitSlop={8} style={styles.resend}>
+                  <ThemedText type="smallBold" style={{ color: theme.accent }}>
+                    {sending ? "Sending code…" : "Resend code"}
                   </ThemedText>
                 </Pressable>
-                <Pressable onPress={changeNumber} disabled={verifying}>
-                  <ThemedText type="label">CHANGE NUMBER</ThemedText>
-                </Pressable>
-              </View>
+              )}
             </View>
-          ) : (
-            <View style={styles.form}>
-              <ThemedText type="label" themeColor="textSecondary">
-                MOBILE NUMBER
+          </>
+        ) : (
+          <>
+            <View style={styles.intro}>
+              <ThemedText type="title">Enter your mobile number</ThemedText>
+              <ThemedText themeColor="textSecondary">
+                We&apos;ll text you a 6-digit code to sign in.
               </ThemedText>
+            </View>
+
+            <View style={styles.field}>
               <View
                 style={[
                   styles.phoneRow,
@@ -218,19 +238,12 @@ export default function SignInScreen() {
                 ]}
               >
                 <ThemedText style={styles.phonePrefix}>+91</ThemedText>
-                <View
-                  style={[
-                    styles.phoneDivider,
-                    { backgroundColor: theme.border },
-                  ]}
-                />
+                <View style={[styles.phoneDivider, { backgroundColor: theme.border }]} />
                 <TextInput
                   style={[styles.phoneInput, { color: theme.text }]}
-                  value={phoneDigits}
+                  value={formatPhone(phoneDigits)}
                   onChangeText={(text) => {
-                    setPhoneDigits(
-                      text.replace(/\D/g, "").slice(0, PHONE_LENGTH),
-                    );
+                    setPhoneDigits(text.replace(/\D/g, "").slice(0, PHONE_LENGTH));
                     setError(null);
                   }}
                   placeholder="98765 43210"
@@ -238,29 +251,43 @@ export default function SignInScreen() {
                   keyboardType="number-pad"
                   textContentType="telephoneNumber"
                   autoComplete="tel"
+                  autoFocus
+                  maxLength={PHONE_LENGTH + 1}
+                  accessibilityLabel="Mobile number"
                 />
               </View>
               <FieldError message={error} />
+            </View>
+          </>
+        )}
+      </View>
 
+      {/* Rides on top of the keyboard; the offset drops the safe-area gap while it is open. */}
+      <KeyboardStickyView offset={{ closed: 0, opened: insets.bottom }}>
+        <View style={[styles.footer, { paddingBottom: insets.bottom + Space.four }]}>
+          {otpSent ? (
+            <Button
+              label="Verify and continue"
+              onPress={() => void verifyCode(code)}
+              loading={verifying}
+              disabled={code.length !== OTP_LENGTH}
+            />
+          ) : (
+            <>
               <Button
-                label="Send code  →"
+                label="Continue"
                 onPress={sendCode}
                 loading={sending}
                 disabled={phoneDigits.length !== PHONE_LENGTH}
               />
-              <ThemedText
-                type="label"
-                themeColor="textSecondary"
-                style={styles.centerText}
-              >
-                STANDARD SMS RATES APPLY · CODE VALID 5 MIN
+              <ThemedText type="small" themeColor="textSecondary" style={styles.center}>
+                Standard SMS rates may apply.
               </ThemedText>
-            </View>
+            </>
           )}
-
         </View>
-      </KeyboardAwareScrollView>
-    </ThemedView>
+      </KeyboardStickyView>
+    </View>
   );
 }
 
@@ -268,74 +295,83 @@ const styles = StyleSheet.create({
   screen: {
     flex: 1,
   },
-  scrollContent: {
-    flexGrow: 1,
-    justifyContent: "center",
-    paddingHorizontal: Space.page,
+  header: {
+    paddingHorizontal: Space.page - Space.two,
+    paddingVertical: Space.two,
   },
-  content: {
+  backButton: {
+    width: 40,
+    height: 40,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  body: {
+    flex: 1,
     width: "100%",
     maxWidth: 430,
     alignSelf: "center",
-    gap: Space.six,
-  },
-  brandBar: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  wordmark: {
-    letterSpacing: 2,
+    paddingHorizontal: Space.page,
+    paddingTop: Space.four,
+    gap: Space.seven,
   },
   intro: {
     gap: Space.two,
   },
-  form: {
-    gap: Space.three,
-  },
-  labelRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-  },
-  phoneRow: {
-    minHeight: 58,
+  sentTo: {
     flexDirection: "row",
     alignItems: "center",
-    paddingHorizontal: Space.three,
+    gap: Space.two,
+  },
+  field: {
+    gap: Space.three,
+  },
+  phoneRow: {
+    minHeight: 60,
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: Space.four,
     borderWidth: 1,
     borderRadius: Radius.control,
   },
   phonePrefix: {
-    paddingVertical: Space.three,
-    fontSize: 16,
+    fontSize: 20,
     fontWeight: "600",
   },
   phoneDivider: {
     width: StyleSheet.hairlineWidth,
     alignSelf: "stretch",
     marginHorizontal: Space.three,
-    marginVertical: Space.two,
+    marginVertical: Space.three,
   },
   phoneInput: {
     flex: 1,
     paddingVertical: Space.three,
     fontFamily: Fonts?.sans,
-    fontSize: 18,
+    fontSize: 20,
     fontWeight: "500",
+    letterSpacing: 0.5,
   },
   otpContainer: {
     gap: Space.two,
   },
   otpCell: {
-    width: 44,
-    height: 56,
+    flex: 1,
+    width: undefined,
+    height: 60,
     borderRadius: Radius.control,
   },
-  inlineActions: {
-    flexDirection: "row",
-    justifyContent: "space-between",
+  resend: {
+    alignSelf: "flex-start",
   },
-  centerText: {
+  footer: {
+    width: "100%",
+    maxWidth: 430,
+    alignSelf: "center",
+    paddingHorizontal: Space.page,
+    paddingTop: Space.three,
+    gap: Space.three,
+  },
+  center: {
     textAlign: "center",
   },
 });

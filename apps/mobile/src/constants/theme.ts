@@ -8,6 +8,8 @@ export const Palette = {
   paper: "#FBFAF6",
   // Halfway between paper and bone: a faint tint for segments inside an input.
   linen: "#F7F5EF",
+  // The warm cream the welcome picture fades into; the sign-in flow uses it too.
+  cream: "#F1E9DF",
   ink: "#15150F",
   muted: "#5E5D50",
   rule: "#D9D5C7",
