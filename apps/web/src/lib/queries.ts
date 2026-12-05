@@ -15,6 +15,7 @@ export const queryClient = new QueryClient({
 export const queryKeys = {
   farmers: ['farmers'] as const,
   farmer: (farmerId: string) => ['farmers', farmerId] as const,
+  farmerBankDetails: (farmerId: string) => ['farmers', farmerId, 'bankDetails'] as const,
   todayPrice: ['price', 'today'] as const,
   /** Prefix for every offer queue; invalidate this to refresh all status/filter combinations. */
   offers: ['offers'] as const,
