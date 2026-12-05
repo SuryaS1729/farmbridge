@@ -2,6 +2,7 @@ import { onlineManager, queryOptions, type UseQueryResult } from '@tanstack/reac
 
 import {
   getAddresses,
+  getBankDetails,
   getFarmerProfile,
   getMyQuotes,
   getTodayPrice,
@@ -13,6 +14,7 @@ export const queryKeys = {
   profile: ['profile'] as const,
   addresses: ['addresses'] as const,
   quotes: ['quotes'] as const,
+  bankDetails: ['bankDetails'] as const,
 };
 
 export const todayPriceQuery = queryOptions({
@@ -31,6 +33,11 @@ export const profileQuery = queryOptions({
 export const addressesQuery = queryOptions({
   queryKey: queryKeys.addresses,
   queryFn: getAddresses,
+});
+
+export const bankDetailsQuery = queryOptions({
+  queryKey: queryKeys.bankDetails,
+  queryFn: getBankDetails,
 });
 
 export const quotesQuery = queryOptions({

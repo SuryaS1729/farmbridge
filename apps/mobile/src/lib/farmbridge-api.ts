@@ -288,3 +288,51 @@ export function deleteAddress(id: string) {
     method: "DELETE",
   });
 }
+
+/** Where the buying team sends the farmer's money. The full account number is never sent back. */
+export type BankDetails = {
+  accountHolderName: string;
+  accountNumberLast4: string;
+  ifsc: string;
+  bankName: string | null;
+  branchName: string | null;
+  upiId: string | null;
+  updatedAt: string;
+};
+
+export type BankDetailsInput = {
+  accountHolderName: string;
+  accountNumber: string;
+  ifsc: string;
+  bankName: string | null;
+  branchName: string | null;
+  upiId: string | null;
+};
+
+export function getBankDetails() {
+  return request<{ bankDetails: BankDetails | null }>("/api/farmer/bank-details", {
+    method: "GET",
+  });
+}
+
+export function saveBankDetails(input: BankDetailsInput) {
+  return request<{ bankDetails: BankDetails }>("/api/farmer/bank-details", {
+    method: "POST",
+    body: input,
+  });
+}
+
+export type IfscBranch = { bank: string; branch: string; city: string | null };
+
+/**
+ * Looks up the bank and branch for an IFSC in Razorpay's free public directory.
+ * Only the IFSC (a public branch code) is sent. Returns null for an unknown code.
+ */
+export async function lookupIfsc(ifsc: string): Promise<IfscBranch | null> {
+  const response = await fetch(`https://ifsc.razorpay.com/${encodeURIComponent(ifsc)}`);
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error("IFSC lookup failed.");
+  const data = (await response.json()) as { BANK?: string; BRANCH?: string; CITY?: string };
+  if (!data.BANK || !data.BRANCH) return null;
+  return { bank: data.BANK, branch: data.BRANCH, city: data.CITY ?? null };
+}
