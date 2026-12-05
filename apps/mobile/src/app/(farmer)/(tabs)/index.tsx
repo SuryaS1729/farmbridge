@@ -1,7 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import {
-  ActivityIndicator,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -11,10 +10,10 @@ import { router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { DealCard } from "@/components/deal-card";
+import { LivePriceCard, type PriceUnit } from "@/components/live-price-card";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Icon } from "@/components/ui/icon";
-import { SegmentedToggle } from "@/components/ui/segmented-toggle";
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
 import { Space } from "@/constants/theme";
@@ -23,22 +22,16 @@ import { useTheme } from "@/hooks/use-theme";
 import {
   findActiveDeals,
   findOpenQuote,
-  formatDateForIndia,
   formatPricePerKg,
   formatQuantity,
 } from "@/lib/farmbridge-api";
 import { isDeal } from "@/lib/deals";
-import { loadState, profileQuery, queryKeys, quotesQuery, todayPriceQuery } from "@/lib/queries";
-
-const PRICE_UNIT_OPTIONS = [
-  { value: "kg", label: "kg", accessibilityLabel: "Show price per kilogram" },
-  { value: "quintal", label: "quintal", accessibilityLabel: "Show price per quintal" },
-] as const;
+import { profileQuery, queryKeys, quotesQuery, todayPriceQuery } from "@/lib/queries";
 
 export default function FarmerHomeScreen() {
   const insets = useSafeAreaInsets();
   const theme = useTheme();
-  const [priceUnit, setPriceUnit] = useState<"kg" | "quintal">("kg");
+  const [priceUnit, setPriceUnit] = useState<PriceUnit>("kg");
 
   // Returning to the app refetches via the global focusManager; returning to this
   // tab from another screen refetches here. Both only fire once the price is 30s old.
@@ -54,10 +47,7 @@ export default function FarmerHomeScreen() {
   // Already cached by the onboarding check in _layout, so this costs no extra request.
   const profile = useQuery(profileQuery);
   const firstName = profile.data?.profile?.aadhaarName?.trim().split(/\s+/)[0];
-  const { loading: loadingPrice, error: priceError } = loadState(
-    priceQuery,
-    "Could not load today's cocoa price.",
-  );
+  const loadingPrice = priceQuery.isPending;
 
   return (
     <ThemedView style={styles.screen}>
@@ -95,62 +85,27 @@ export default function FarmerHomeScreen() {
           </ThemedText>
         </View>
 
-        <Card style={styles.priceCard}>
-          <View style={styles.priceHeading}>
-            <ThemedText type="label" themeColor="textSecondary">
-              TODAY'S COCOA BASE PRICE
-            </ThemedText>
-            <SegmentedToggle
-              accessibilityLabel="Daily price unit"
-              options={PRICE_UNIT_OPTIONS}
-              value={priceUnit}
-              onChange={setPriceUnit}
-            />
-          </View>
-          {loadingPrice ? (
-            <ActivityIndicator />
-          ) : price ? (
-            <>
-              <ThemedText type="price">
-                ₹
-                {priceUnit === "kg"
-                  ? formatPricePerKg(price.basePricePerKg)
-                  : price.basePricePerQuintal}
-                <ThemedText type="figure" themeColor="textSecondary">
-                  /{priceUnit === "kg" ? "kg" : "quintal"}
-                </ThemedText>
-              </ThemedText>
-              <ThemedText themeColor="textSecondary">
-                {formatDateForIndia(price.businessDate)}
-              </ThemedText>
-            </>
-          ) : (
-            <ThemedText themeColor="textSecondary">
-              {priceError ?? "The buying team has not published a price today."}
-            </ThemedText>
-          )}
-          {priceError ? (
-            <Button
-              label="Retry price lookup"
-              variant="outline"
-              onPress={() => void priceQuery.refetch()}
-              loading={priceQuery.isFetching}
-            />
-          ) : null}
+        <LivePriceCard query={priceQuery} unit={priceUnit} onUnitChange={setPriceUnit}>
           {openQuote ? null : (
             <Button
               label="Make a cocoa offer  →"
               // Opens the form in the unit the farmer is viewing the price in.
               onPress={() => router.push(`../quote?unit=${priceUnit}`)}
-              disabled={!price || loadingPrice}
+              disabled={!price}
             />
           )}
-          <Button
-            label="View my quotes"
-            variant="outline"
+          <Pressable
+            accessibilityRole="button"
             onPress={() => router.push("../my-quotes")}
-          />
-        </Card>
+            hitSlop={8}
+            style={({ pressed }) => [styles.quotesLink, pressed && styles.pressed]}
+          >
+            <ThemedText type="smallBold" style={{ color: theme.accent }}>
+              View my quotes
+            </ThemedText>
+            <Icon name="chevronRight" size={18} color={theme.accent} />
+          </Pressable>
+        </LivePriceCard>
 
         {activeDeals.map((deal) => (
           <DealCard key={deal.dealId} deal={deal} />
@@ -222,6 +177,13 @@ const styles = StyleSheet.create({
   priceCard: {
     gap: Space.three,
     padding: Space.four,
+  },
+  quotesLink: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: Space.one,
+    paddingVertical: Space.one,
   },
   priceHeading: {
     flexDirection: "row",
