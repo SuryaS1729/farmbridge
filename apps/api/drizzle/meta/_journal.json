@@ -78,6 +78,13 @@
       "when": 1794863529257,
       "tag": "0010_farmer-addresses",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796480762188,
+      "tag": "0011_farmer-bank-details",
+      "breakpoints": true
     }
   ]
 }

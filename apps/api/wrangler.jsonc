@@ -13,7 +13,7 @@
 		}
 	],
 	"secrets": {
-		"required": ["BETTER_AUTH_SECRET", "ADMIN_PHONE_NUMBER"]
+		"required": ["BETTER_AUTH_SECRET", "ADMIN_PHONE_NUMBER", "BANK_DETAILS_ENCRYPTION_KEY"]
 	},
 	// "compatibility_flags": [
 	//   "nodejs_compat"
