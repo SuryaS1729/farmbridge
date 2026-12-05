@@ -1,8 +1,9 @@
-import { DotsThreeIcon, PhoneIcon } from '@phosphor-icons/react'
+import { BankIcon, DotsThreeIcon, PhoneIcon } from '@phosphor-icons/react'
 import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
 import { useNavigate, useSearch } from '@tanstack/react-router'
 import { useState } from 'react'
 
+import { BankDetailsPanel } from '@/components/bank-details-panel'
 import { DatePicker } from '@/components/date-picker'
 import { FarmerCell, farmerLabel } from '@/components/farmer-cell'
 import { RefreshStatus } from '@/components/refresh-status'
@@ -95,10 +96,11 @@ type DealActionsProps = {
   deal: AdminDeal
   onSchedule: (deal: AdminDeal) => void
   onCollect: (deal: AdminDeal) => void
+  onBankDetails: (deal: AdminDeal) => void
 }
 
 /** One main button for the deal's next step; the less common action sits in the menu. */
-function DealActions({ deal, onSchedule, onCollect }: DealActionsProps) {
+function DealActions({ deal, onSchedule, onCollect, onBankDetails }: DealActionsProps) {
   if (deal.stage === 'needs_location') {
     // A link, not a button: the farmer adds the location in the app, so the next step is to ask them.
     return deal.farmerPhoneNumber ? (
@@ -109,11 +111,27 @@ function DealActions({ deal, onSchedule, onCollect }: DealActionsProps) {
     ) : null
   }
   if (deal.stage === 'collected') {
-    return deal.status === 'open' ? (
-      <Button size="sm" variant="outline" onClick={() => onCollect(deal)}>
-        Edit collection
-      </Button>
-    ) : null
+    // After collection the next step is paying the farmer, from your own bank or UPI app.
+    return (
+      <div className="flex items-center justify-end gap-1">
+        <Button size="sm" variant="outline" onClick={() => onBankDetails(deal)}>
+          <BankIcon aria-hidden />
+          Bank details
+        </Button>
+        {deal.status === 'open' ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={<Button variant="ghost" size="icon-sm" aria-label={`More actions for ${farmerLabel(deal)}`} />}
+            >
+              <DotsThreeIcon weight="bold" aria-hidden />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-auto">
+              <DropdownMenuItem onClick={() => onCollect(deal)}>Edit collection</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : null}
+      </div>
+    )
   }
   if (deal.stage === 'closed') return null
 
@@ -149,6 +167,7 @@ export function DealsPage() {
   const [collectionDeal, setCollectionDeal] = useState<AdminDeal | null>(null)
   const [collectionForm, setCollectionForm] = useState<CollectionForm>({ collectedOn: '', quantity: '', quantityUnit: 'quintal' })
   const [dealError, setDealError] = useState<string | null>(null)
+  const [bankDeal, setBankDeal] = useState<AdminDeal | null>(null)
 
   const dealsQuery = useQuery({
     ...dealListQueryOptions(search),
@@ -378,7 +397,12 @@ export function DealsPage() {
                         </TableCell>
                       ) : null}
                       <TableCell className="text-right">
-                        <DealActions deal={deal} onSchedule={openPickupEditor} onCollect={openCollectionEditor} />
+                        <DealActions
+                          deal={deal}
+                          onSchedule={openPickupEditor}
+                          onCollect={openCollectionEditor}
+                          onBankDetails={setBankDeal}
+                        />
                       </TableCell>
                     </TableRow>
                   ))}
@@ -517,6 +541,28 @@ export function DealsPage() {
               </form>
             )
           })()}
+        </DialogContent>
+      </Dialog>
+      <Dialog open={bankDeal !== null} onOpenChange={(open) => (open ? null : setBankDeal(null))}>
+        <DialogContent className="sm:max-w-md">
+          {bankDeal ? (
+            <>
+              <DialogHeader>
+                <DialogTitle>Pay {farmerLabel(bankDeal)}</DialogTitle>
+                <DialogDescription className="tabular-nums">
+                  {bankDeal.collectedWeightQuintals
+                    ? `Collected ${bankDeal.collectedWeightQuintals} qtl at ₹${bankDeal.offeredPricePerKg} / kg`
+                    : `Agreed ${bankDeal.quantityQuintals} qtl at ₹${bankDeal.offeredPricePerKg} / kg`}
+                  {bankDeal.collectedOn ? ` on ${formatDateForIndia(bankDeal.collectedOn)}` : ''}. Send the
+                  payment from your bank or UPI app.
+                </DialogDescription>
+              </DialogHeader>
+              <BankDetailsPanel farmerUserId={bankDeal.farmerUserId} />
+              <DialogFooter>
+                <DialogClose render={<Button type="button" variant="outline" />}>Close</DialogClose>
+              </DialogFooter>
+            </>
+          ) : null}
         </DialogContent>
       </Dialog>
     </section>

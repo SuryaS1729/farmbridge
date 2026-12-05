@@ -2,6 +2,7 @@ import { ArrowLeftIcon } from '@phosphor-icons/react'
 import { Link, useParams } from '@tanstack/react-router'
 import { queryOptions, useQuery } from '@tanstack/react-query'
 
+import { BankDetailsPanel } from '@/components/bank-details-panel'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -206,29 +207,41 @@ export function FarmerDetailPage() {
             <Stat label="Collected (qtl)" value={totalCollectedQuintals(quotes)} />
           </div>
 
-          <div className="grid gap-6 lg:grid-cols-[1fr_1.4fr]">
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-lg">Farm details</CardTitle>
-                <CardDescription>As entered by the farmer in the app.</CardDescription>
-              </CardHeader>
-              <CardContent>
-                <dl>
-                  <DetailRow label="Name (as on Aadhaar)" value={farmer.aadhaarName ?? '—'} />
-                  <DetailRow label="Contact number" value={formatPhone(farmer.phoneNumber)} />
-                  <DetailRow label="Village" value={farmer.village ?? '—'} />
-                  <DetailRow label="Mandal" value={farmer.mandal ?? '—'} />
-                  <DetailRow
-                    label="Cocoa farm size"
-                    value={farmer.farmSizeAcres ? `${formatPrice(farmer.farmSizeAcres)} acres` : '—'}
-                  />
-                  <DetailRow
-                    label="Total cocoa trees"
-                    value={farmer.cocoaTreeCount?.toLocaleString('en-IN') ?? '—'}
-                  />
-                </dl>
-              </CardContent>
-            </Card>
+          <div className="grid items-start gap-6 lg:grid-cols-[1fr_1.4fr]">
+            <div className="grid gap-6">
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-lg">Farm details</CardTitle>
+                  <CardDescription>As entered by the farmer in the app.</CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <dl>
+                    <DetailRow label="Name (as on Aadhaar)" value={farmer.aadhaarName ?? '—'} />
+                    <DetailRow label="Contact number" value={formatPhone(farmer.phoneNumber)} />
+                    <DetailRow label="Village" value={farmer.village ?? '—'} />
+                    <DetailRow label="Mandal" value={farmer.mandal ?? '—'} />
+                    <DetailRow
+                      label="Cocoa farm size"
+                      value={farmer.farmSizeAcres ? `${formatPrice(farmer.farmSizeAcres)} acres` : '—'}
+                    />
+                    <DetailRow
+                      label="Total cocoa trees"
+                      value={farmer.cocoaTreeCount?.toLocaleString('en-IN') ?? '—'}
+                    />
+                  </dl>
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-lg">Bank details</CardTitle>
+                  <CardDescription>Where to send this farmer’s payments.</CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <BankDetailsPanel farmerUserId={farmer.userId} />
+                </CardContent>
+              </Card>
+            </div>
 
             <Card>
               <CardHeader>
