@@ -1,6 +1,6 @@
 # Farmbridge progress
 
-Updated: 2026-11-12
+Updated: 2026-12-05
 
 This note records the current implementation state and agreed product decisions. For backend setup history and deployment cautions, see [backend-foundation-handoff.md](./backend-foundation-handoff.md).
 
@@ -39,7 +39,21 @@ This note records the current implementation state and agreed product decisions.
 - Production database migrations, production Hyperdrive configuration, and deployment are not done.
 - Driver dispatch details, delivery and inspection, partial acceptance, proactive farmer notifications, and payment recording remain future work. The deal status currently starts as open; no later deal lifecycle actions are implemented.
 - Learning content is planned, but its video hosting provider is undecided.
-- PAN, Aadhaar, and bank-detail collection are out of scope until purpose, access, and secure handling are decided.
+- PAN and Aadhaar collection are out of scope until purpose, access, and secure handling are decided. Bank details are now decided and built (see below).
+
+## Farmer bank details
+
+Decided 2026-12-05: farmers give the bank account they want to be paid into, and the admin (the client) sees the full account number so he can pay them himself by bank transfer or UPI after collection. There is no payment gateway; payments stay outside the app. Built on branch `worktree-bank-details-storage`, draft PR #2.
+
+- **Storage (migration `0011`).** `farmer_bank_details` holds one row per farmer: holder name, account number encrypted by the API (AES-256-GCM, bound to the farmer's profile id), last four digits in clear for display, IFSC (format checked), and optional bank name, branch and UPI ID. `farmer_bank_detail_events` records every save, change and admin reveal (who and when, plus the previous last four digits on a change) and never holds the number.
+- **API** (`apps/api/src/routes/bank-details.ts`). Farmers: `GET`/`POST /api/farmer/bank-details`, which only ever return the last four digits. Admin: `GET /api/admin/farmers/:userId/bank-details` (masked, plus the farmer's last account change) and `POST /api/admin/farmers/:userId/bank-details/reveal` (full number, logged every time, `Cache-Control: no-store`). Nothing in that file logs a request body or a decrypted value.
+- **Farmer app.** Payment methods is one form: holder name, account number typed twice, IFSC (bank and branch filled in from Razorpay's public IFSC directory; only the IFSC is sent), optional UPI ID. Once saved it shows a masked summary with Edit; editing asks for the full number again because the phone never receives it. Profile shows "Bank account ending 1234".
+- **Encryption key.** Worker secret `BANK_DETAILS_ENCRYPTION_KEY`: 32 random bytes, base64 (`openssl rand -base64 32`). If the key is lost, saved account numbers cannot be read again.
+  - Dev key: in the ignored `apps/api/.dev.vars`, backed up in the developer's macOS Keychain (service `BANK_DETAILS_ENCRYPTION_KEY`, account `farmbridge`). It should also be copied to a password manager.
+  - Production key: not created yet. Generate a separate one for production (the dev key sits in a plain-text file), set it with `wrangler secret put`, and back it up somewhere other than this machine.
+- **Database state.** `0011` is applied to Neon `dev` (2026-12-05). Neon `production` has no migrations yet; `0011` goes on with the rest.
+- **Not built yet.** The admin web screen: masked details next to the amount owed, a Show button that calls the reveal route, and copy buttons for account number, IFSC and UPI ID.
+- **Open questions for the client.** Warn the admin when a farmer changes bank details while money is still owed (the API already returns the last change)? Delete bank details when a farmer leaves, and when? Add a ₹1 "penny drop" check (about ₹1–3 per check) to confirm the account before paying?
 
 ## Verification recorded
 
@@ -51,11 +65,13 @@ This note records the current implementation state and agreed product decisions.
 - On 2026-11-12, migration `0008` (pickup collection) was applied to Neon `dev`. API, web, and mobile TypeScript checks passed after the collection work. The user confirmed the admin collection dialog and the shadcn pickup-date dialog work, and the collection appears in the farmer's My quotes. Not separately confirmed: the API rejecting pickup-location updates after collection.
 - On 2026-11-12, after each admin web migration step (deals table, quotes table and accept/reject dialogs, quote filters, price card, header, login/OTP, dark mode), the web TypeScript check passed and the user confirmed the change works in the browser.
 - The farmer app now shows the API's `error` message instead of a generic "request could not be completed" (`apps/mobile/src/lib/farmbridge-api.ts`). The user saw the underlying 422 (offer below base price) before the fix; the fixed message display and the mobile type check after it have not been confirmed.
-- Tests have not been run in this work, and nothing has been deployed.
+- On 2026-12-05, for bank details: API and changed mobile files passed TypeScript checks (two errors already on `main` remain, in `live-price-card.tsx` and `theme.ts`). A script confirmed the encryption round trip and that the wrong key, a swapped row and missing or malformed keys are rejected, and that validation accepts and rejects the right inputs. The IFSC lookup returns bank and branch, and an unknown code returns 404. Migration `0011` was applied to Neon `dev` and its tables and checks verified. Not yet done: saving and revealing through the running API, or trying the screen on a device.
+- Tests have not been run in this work, and nothing has been deployed (the `api` Worker does not exist on the Cloudflare account yet).
 
 ## Next steps
 
 1. Continue delivery and inspection, partial acceptance, and payment workflow on top of the collection record. Payable amount and the meaning of deal `completed` still need to be defined; do not mark deals completed on collection.
 2. Admin web polish ideas (not started): Sonner toasts so success messages are visible away from the price card; a plain-words preview (e.g. "Thursday, 12 November 2026") under typed `DD-MM-YYYY` inputs to catch day/month slips; time-aware or neutral page greeting instead of the fixed "Good morning."
 3. Choose a notification channel before implementing proactive farmer alerts.
-4. Before deployment, remove the pre-filled admin phone (`INITIAL_PHONE_NUMBER` in `apps/web/src/App.tsx`), since anything in the web bundle is public. Configure production `ADMIN_PHONE_NUMBER`, choose/configure an SMS provider, and follow the production migration/Hyperdrive/API URL checklist before deployment. Do not deploy while OTPs are printed in logs. Do not add PAN, Aadhaar, or bank-detail collection before purpose and secure handling are decided.
+4. Before deployment, remove the pre-filled admin phone (`INITIAL_PHONE_NUMBER` in `apps/web/src/App.tsx`), since anything in the web bundle is public. Configure production `ADMIN_PHONE_NUMBER`, choose/configure an SMS provider, and follow the production migration/Hyperdrive/API URL checklist before deployment. Do not deploy while OTPs are printed in logs. Generate, set and back up a separate production `BANK_DETAILS_ENCRYPTION_KEY`, and apply migrations `0000`–`0011` to Neon `production`. Do not add PAN or Aadhaar collection before purpose and secure handling are decided.
+5. Bank details: try saving on a device against local `wrangler dev`, merge PR #2, then build the admin web reveal screen. Get the client's answers to the three open questions above.
