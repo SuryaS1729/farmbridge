@@ -319,6 +319,89 @@ function Collected({ c }: { c: Colors }) {
   );
 }
 
+/** The back of a wallet, with a paper note poking out of it. Drawn behind falling coins. */
+function WalletBack({ c }: { c: Colors }) {
+  return (
+    <Layer x={0} y={0} w={SIZE} h={SIZE}>
+      <Rect x={20} y={22} width={32} height={14} rx={2} fill={c.fill} stroke={c.line} strokeWidth={1.5} />
+      <Line x1={25} y1={28} x2={37} y2={28} stroke={c.line} strokeOpacity={0.45} strokeWidth={2} strokeLinecap="round" />
+    </Layer>
+  );
+}
+
+/** The wallet's front and clasp, drawn over the coins so they drop inside it. */
+function WalletFront({ c }: { c: Colors }) {
+  return (
+    <Svg width={SIZE} height={SIZE} viewBox={`0 0 ${SIZE} ${SIZE}`}>
+      <Rect x={13} y={30} width={46} height={28} rx={6} fill={c.line} />
+      <Rect x={44} y={38} width={15} height={12} rx={3} fill={c.fill} />
+      <Circle cx={50} cy={44} r={2.2} fill={c.line} />
+    </Svg>
+  );
+}
+
+const COIN = 16;
+
+function Coin({ c }: { c: Colors }) {
+  return (
+    <>
+      <Circle cx={COIN / 2} cy={COIN / 2} r={7.5} fill={c.pop} />
+      <Circle cx={COIN / 2} cy={COIN / 2} r={4.5} fill="none" stroke={c.fill} strokeOpacity={0.8} strokeWidth={1.5} />
+    </>
+  );
+}
+
+/** Coins dropping one after another into a wallet, which bumps as each lands: money is coming. */
+function Payment({ c }: { c: Colors }) {
+  const t = useLoop(1500, 0.45);
+  const coin = useAnimatedStyle(() => {
+    // Falls with gravity for the first 60%, then is inside the wallet until the next drop.
+    const fall = Math.min(1, t.value / 0.6);
+    return {
+      opacity: t.value < 0.6 ? 1 : 0,
+      transform: [{ translateY: -26 + fall * fall * 34 }, { rotate: `${fall * 200}deg` }],
+    };
+  });
+  const wallet = useAnimatedStyle(() => {
+    const bump = t.value > 0.58 && t.value < 0.78 ? Math.sin(((t.value - 0.58) / 0.2) * Math.PI) : 0;
+    return { transform: [{ translateY: bump * 1.5 }, { scaleX: 1 + bump * 0.04 }] };
+  });
+  return (
+    <>
+      <WalletBack c={c} />
+      <Layer x={36 - COIN / 2} y={20} w={COIN} h={COIN} style={coin}>
+        <Coin c={c} />
+      </Layer>
+      <Animated.View style={[StyleSheet.absoluteFill, wallet]}>
+        <WalletFront c={c} />
+      </Animated.View>
+    </>
+  );
+}
+
+/** A full wallet with a tick badge and twinkling stars: every rupee has been paid. */
+function Paid({ c }: { c: Colors }) {
+  const t = useLoop(2600, 0.25);
+  const badge = useAnimatedStyle(() => ({ transform: [{ scale: 1 + 0.1 * Math.sin(t.value * TAU * 2) }] }));
+  return (
+    <>
+      <WalletBack c={c} />
+      <Layer x={22} y={16} w={COIN} h={COIN}>
+        <Coin c={c} />
+      </Layer>
+      <View style={StyleSheet.absoluteFill}>
+        <WalletFront c={c} />
+      </View>
+      <Layer x={46} y={9} w={20} h={20} style={badge}>
+        <Circle cx={10} cy={10} r={9} fill={c.pop} />
+        <Path d="M6 10 L9 13 L14.5 7.5" stroke={c.fill} strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round" fill="none" />
+      </Layer>
+      <Sparkle t={t} x={6} y={14} phase={0} color={c.pop} />
+      <Sparkle t={t} x={8} y={52} phase={0.5} color={c.pop} />
+    </>
+  );
+}
+
 /** A faded sack with a cross badge, breathing slowly: nothing more will happen to this deal. */
 function Cancelled({ c }: { c: Colors }) {
   const t = useLoop(3600, 0);
@@ -352,6 +435,9 @@ const ART: Record<OrderStage, (props: { c: Colors }) => ReactNode> = {
   pickup_today: Pickup,
   pickup_overdue: Pickup,
   collected: Collected,
+  payment_due: Payment,
+  part_paid: Payment,
+  paid: Paid,
   cancelled: Cancelled,
 };
 

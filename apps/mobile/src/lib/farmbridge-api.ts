@@ -58,6 +58,13 @@ export function formatRupees(amount: number) {
   return `₹${new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 }).format(Math.round(amount))}`;
 }
 
+/** An exact rupee amount from the API (a decimal string), with paise only when there are any: ₹1,27,750 or ₹30,314.87. */
+export function formatRupeeAmount(value: string) {
+  const [whole, fraction = ""] = value.split(".");
+  const paise = fraction.padEnd(2, "0").slice(0, 2);
+  return `₹${new Intl.NumberFormat("en-IN").format(Number(whole))}${paise === "00" ? "" : `.${paise}`}`;
+}
+
 /** Today's date in India as ISO `YYYY-MM-DD`, matching the API's business date. */
 export function todayInIndia(now = new Date()) {
   const parts: Record<string, string> = {};
@@ -152,8 +159,8 @@ export function findOpenQuote(quotes: FarmerOffer[] | undefined) {
   return quotes?.find(isOpenQuote) ?? null;
 }
 
-/** How long a collected deal stays on Home. Nothing marks a deal completed yet, so this hides it. */
-const COLLECTED_DEAL_HOME_DAYS = 7;
+/** How long a fully paid deal stays on Home after its last payment, so the farmer sees it land. */
+const PAID_DEAL_HOME_DAYS = 3;
 
 /** Where an accepted quote's deal is, from the farmer's point of view. */
 export type DealStage = "needs_address" | "awaiting_schedule" | "pickup_scheduled" | "collected";
@@ -165,16 +172,16 @@ export function dealStage(quote: FarmerOffer): DealStage {
   return "awaiting_schedule";
 }
 
-/** Accepted deals still in progress, plus ones collected in the last week, newest first. */
+/** Accepted deals not yet fully paid, plus ones paid off in the last few days, newest first. */
 export function findActiveDeals(quotes: FarmerOffer[] | undefined) {
-  const cutoff = Date.now() - COLLECTED_DEAL_HOME_DAYS * 24 * 60 * 60 * 1000;
-  return (quotes ?? []).filter(
-    (quote) =>
-      quote.status === "accepted" &&
-      quote.dealId !== null &&
-      quote.dealStatus === "open" &&
-      (!quote.collectedOn || new Date(quote.collectedOn).getTime() >= cutoff),
-  );
+  const cutoff = Date.now() - PAID_DEAL_HOME_DAYS * 24 * 60 * 60 * 1000;
+  return (quotes ?? []).filter((quote) => {
+    if (quote.status !== "accepted" || quote.dealId === null) return false;
+    if (quote.dealStatus === "open") return true;
+    // Payments come newest first; a completed deal always has at least one.
+    const lastPaidOn = quote.payments[0]?.paidOn;
+    return quote.dealStatus === "completed" && lastPaidOn !== undefined && new Date(lastPaidOn).getTime() >= cutoff;
+  });
 }
 
 export function getMyQuotes() {

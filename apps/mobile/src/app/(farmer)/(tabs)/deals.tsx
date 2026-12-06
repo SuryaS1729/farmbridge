@@ -27,13 +27,11 @@ export default function DealsScreen() {
   useRefreshOnFocus(queryKeys.quotes);
   const { loading, error } = loadState(quotesResult, "Could not load your deals.");
   const deals = (quotesResult.data?.offers ?? []).filter(isDeal);
-  const cancelled = deals.filter((deal) => deal.dealStatus === "cancelled");
-  const collected = deals.filter((deal) => deal.dealStatus !== "cancelled" && deal.collectedOn);
-  const inProgress = deals.filter((deal) => deal.dealStatus !== "cancelled" && !deal.collectedOn);
+  // A deal is in progress until it is fully paid, which is when the buying team completes it.
   const sections = [
-    { title: "IN PROGRESS", deals: inProgress },
-    { title: "COLLECTED", deals: collected },
-    { title: "CANCELLED", deals: cancelled },
+    { title: "IN PROGRESS", deals: deals.filter((deal) => deal.dealStatus === "open") },
+    { title: "COMPLETED", deals: deals.filter((deal) => deal.dealStatus === "completed") },
+    { title: "CANCELLED", deals: deals.filter((deal) => deal.dealStatus === "cancelled") },
   ].filter((section) => section.deals.length > 0);
 
   async function refresh() {

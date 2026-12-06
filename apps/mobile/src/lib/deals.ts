@@ -2,6 +2,7 @@ import {
   dealStage,
   formatDateForIndia,
   formatQuantity,
+  formatRupeeAmount,
   formatRupees,
   todayInIndia,
   type FarmerOffer,
@@ -19,16 +20,27 @@ export function formatTimestampDate(value: string) {
   return formatDateForIndia(todayInIndia(new Date(value)));
 }
 
+/** True once some of the collected cocoa was turned down at inspection. */
+export function partlyAccepted(deal: FarmerDeal) {
+  return (
+    deal.acceptedWeightKg !== null &&
+    deal.collectedWeightKg !== null &&
+    Number(deal.acceptedWeightKg) < Number(deal.collectedWeightKg)
+  );
+}
+
 /**
- * What the cocoa is worth at the agreed price. It is an estimate from the agreed
- * quantity until the driver's scale weight is recorded. Null for a cancelled deal.
+ * What the cocoa is worth at the agreed price. Once inspected it is the exact amount owed
+ * (accepted weight × price); before that it is an estimate from the scale weight, or from the
+ * quoted quantity before collection. Null for a cancelled deal.
  */
 export function dealTotal(deal: FarmerDeal): { label: string; value: string } | null {
   if (deal.dealStatus === "cancelled") return null;
+  if (deal.payableAmount) return { label: "Total price", value: formatRupeeAmount(deal.payableAmount) };
   const weighed = deal.collectedOn !== null && deal.collectedWeightKg !== null;
   const total = Number(deal.dealOfferedPricePerKg) * Number(weighed ? deal.collectedWeightKg : deal.dealQuantityKg);
   if (!Number.isFinite(total) || total <= 0) return null;
-  return { label: weighed ? "Total price" : "Estimated total", value: formatRupees(total) };
+  return { label: "Estimated total", value: formatRupees(total) };
 }
 
 export type DealSummary = {
@@ -88,16 +100,46 @@ export function describeDeal(deal: FarmerDeal): DealSummary {
       };
     }
     case "collected":
-      return {
-        label: "COLLECTED",
-        headline: "Your cocoa was collected",
-        message:
-          deal.collectedWeightQuintals && deal.collectedWeightKg
-            ? `The driver collected ${formatQuantity(deal.collectedWeightQuintals, deal.collectedWeightKg)} on ${formatDateForIndia(deal.collectedOn!)}.`
-            : `The driver collected it on ${formatDateForIndia(deal.collectedOn!)}.`,
-        highlighted: true,
-      };
+      switch (deal.paymentStatus) {
+        case "not_inspected":
+          return {
+            label: "COLLECTED",
+            headline: "Your cocoa was collected",
+            message: `${
+              deal.collectedWeightQuintals && deal.collectedWeightKg
+                ? `The driver collected ${formatQuantity(deal.collectedWeightQuintals, deal.collectedWeightKg)} on ${formatDateForIndia(deal.collectedOn!)}.`
+                : `The driver collected it on ${formatDateForIndia(deal.collectedOn!)}.`
+            } The buying team will check it, then pay you.`,
+            highlighted: true,
+          };
+        case "unpaid":
+          return {
+            label: "PAYMENT DUE",
+            headline: "Payment on the way",
+            message: `${formatRupeeAmount(deal.payableAmount!)} will be sent to your bank account.`,
+            highlighted: true,
+          };
+        case "part_paid":
+          return {
+            label: "PART PAID",
+            headline: `${formatRupeeAmount(deal.paidAmount)} paid, ${formatRupeeAmount(deal.outstandingAmount!)} to go`,
+            message: "The rest will be sent to your bank account.",
+            highlighted: true,
+          };
+        case "paid":
+          return {
+            label: "PAID",
+            headline: "Fully paid",
+            message: `You received ${formatRupeeAmount(deal.paidAmount)} for this cocoa.`,
+            highlighted: false,
+          };
+      }
   }
+}
+
+/** "UPI" or "Bank transfer", for a payment line. */
+export function paymentMethodLabel(method: FarmerDeal["payments"][number]["method"]) {
+  return method === "upi" ? "UPI" : "Bank transfer";
 }
 
 export type DealStep = {
@@ -106,7 +148,7 @@ export type DealStep = {
   state: "done" | "current" | "upcoming";
 };
 
-/** The deal's steps in order. Payment is left out until the buying team can record it. */
+/** The deal's steps in order, ending with payment. */
 export function dealSteps(deal: FarmerDeal): DealStep[] {
   const collected = deal.collectedOn !== null;
   const steps: DealStep[] = [
@@ -135,6 +177,21 @@ export function dealSteps(deal: FarmerDeal): DealStep[] {
     title: "Cocoa collected",
     detail: deal.collectedOn ? formatDateForIndia(deal.collectedOn) : null,
     state: collected ? "done" : "upcoming",
+  });
+  const lastPayment = deal.payments[0];
+  steps.push({
+    title: deal.paymentStatus === "paid" ? "Paid" : "Payment",
+    detail:
+      deal.paymentStatus === "paid"
+        ? `${formatRupeeAmount(deal.paidAmount)}${lastPayment ? ` · ${formatDateForIndia(lastPayment.paidOn)}` : ""}`
+        : deal.paymentStatus === "part_paid"
+          ? `${formatRupeeAmount(deal.paidAmount)} of ${formatRupeeAmount(deal.payableAmount!)} paid`
+          : deal.paymentStatus === "unpaid"
+            ? `${formatRupeeAmount(deal.payableAmount!)} on the way`
+            : collected
+              ? "After the buying team checks your cocoa"
+              : null,
+    state: deal.paymentStatus === "paid" ? "done" : collected ? "current" : "upcoming",
   });
   return steps;
 }

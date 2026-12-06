@@ -6,6 +6,7 @@ import {
   formatDateForIndia,
   formatPricePerKg,
   formatQuantity,
+  formatRupeeAmount,
   todayInIndia,
   type FarmerOffer,
 } from "@/lib/farmbridge-api";
@@ -20,10 +21,13 @@ export type OrderStage =
   | "pickup_today"
   | "pickup_overdue"
   | "collected"
+  | "payment_due"
+  | "part_paid"
+  | "paid"
   | "cancelled";
 
-/** The four steps on the card's progress bar. A collected deal has passed all of them. */
-export const ORDER_STEPS = ["Review", "Accepted", "Date set", "Pickup"] as const;
+/** The steps on the card's progress bar. A fully paid deal has passed all of them. */
+export const ORDER_STEPS = ["Review", "Accepted", "Date set", "Pickup", "Paid"] as const;
 
 const STEP: Record<OrderStage, number> = {
   reviewing: 1,
@@ -33,7 +37,11 @@ const STEP: Record<OrderStage, number> = {
   scheduled: 3,
   pickup_today: 4,
   pickup_overdue: 4,
-  collected: ORDER_STEPS.length + 1,
+  // Collected: pickup is done, and payment is what happens next.
+  collected: 5,
+  payment_due: 5,
+  part_paid: 5,
+  paid: ORDER_STEPS.length + 1,
   // Off the steps altogether: the card shows no progress bar.
   cancelled: 0,
 };
@@ -44,11 +52,14 @@ const PRIORITY: Record<OrderStage, number> = {
   pickup_overdue: 1,
   needs_address: 2,
   needs_revision: 3,
-  scheduled: 4,
-  accepted: 5,
-  reviewing: 6,
-  collected: 7,
-  cancelled: 8,
+  part_paid: 4,
+  payment_due: 5,
+  scheduled: 6,
+  accepted: 7,
+  reviewing: 8,
+  collected: 9,
+  paid: 10,
+  cancelled: 11,
 };
 
 export type OrderAction =
@@ -58,7 +69,7 @@ export type OrderAction =
 export type OrderStatus = {
   key: string;
   stage: OrderStage;
-  /** 1–4 for the step in progress; 5 once the cocoa is collected; 0 if cancelled. */
+  /** 1–5 for the step in progress; 6 once fully paid; 0 if cancelled. */
   step: number;
   eyebrow: string;
   headline: string;
@@ -157,14 +168,49 @@ export function dealOrderStatus(deal: FarmerDeal): OrderStatus {
         `${days === 1 ? "Tomorrow" : `In ${days} days`}. Keep your cocoa ready at your pickup address.`,
       );
     }
-    case "collected":
-      return make(
-        "collected",
-        "Cocoa collected",
-        deal.collectedWeightQuintals && deal.collectedWeightKg
-          ? `The driver collected ${formatQuantity(deal.collectedWeightQuintals, deal.collectedWeightKg)} on ${formatDateForIndia(deal.collectedOn!)}.`
-          : `The driver collected it on ${formatDateForIndia(deal.collectedOn!)}.`,
-      );
+    case "collected": {
+      // "5 quintals (500 kg) of 5.2 quintals (520 kg) accepted", when some was turned down.
+      const accepted =
+        deal.acceptedWeightQuintals && deal.acceptedWeightKg
+          ? formatQuantity(deal.acceptedWeightQuintals, deal.acceptedWeightKg)
+          : null;
+      const acceptedNote =
+        accepted && deal.collectedWeightQuintals && deal.collectedWeightKg && Number(deal.acceptedWeightKg) < Number(deal.collectedWeightKg)
+          ? ` ${accepted} of ${formatQuantity(deal.collectedWeightQuintals, deal.collectedWeightKg)} was accepted.`
+          : "";
+      switch (deal.paymentStatus) {
+        case "not_inspected":
+          return make(
+            "collected",
+            "Cocoa collected",
+            `${
+              deal.collectedWeightQuintals && deal.collectedWeightKg
+                ? `The driver collected ${formatQuantity(deal.collectedWeightQuintals, deal.collectedWeightKg)} on ${formatDateForIndia(deal.collectedOn!)}.`
+                : `The driver collected it on ${formatDateForIndia(deal.collectedOn!)}.`
+            } The buying team will check it, then pay you.`,
+          );
+        case "unpaid":
+          return make(
+            "payment_due",
+            "Payment on the way",
+            `${formatRupeeAmount(deal.payableAmount!)} will be sent to your bank account.${acceptedNote}`,
+          );
+        case "part_paid":
+          return make(
+            "part_paid",
+            `${formatRupeeAmount(deal.paidAmount)} paid, ${formatRupeeAmount(deal.outstandingAmount!)} to go`,
+            `The rest will be sent to your bank account.${acceptedNote}`,
+          );
+        case "paid": {
+          const last = deal.payments[0];
+          return make(
+            "paid",
+            "Fully paid",
+            `You received ${formatRupeeAmount(deal.paidAmount)}${last ? `. Last payment on ${formatDateForIndia(last.paidOn)}` : ""}.`,
+          );
+        }
+      }
+    }
   }
 }
 

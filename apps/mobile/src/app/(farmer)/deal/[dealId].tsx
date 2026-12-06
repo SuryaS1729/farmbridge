@@ -6,6 +6,7 @@ import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { DealStagePill } from "@/components/deal-card";
+import { DealPayments } from "@/components/deal-payments";
 import { DealPickupAddress } from "@/components/deal-pickup-address";
 import { DealTimeline } from "@/components/deal-timeline";
 import { DetailRow } from "@/components/detail-row";
@@ -48,6 +49,8 @@ function DealStatus({ deal }: { deal: FarmerDeal }) {
       {/* Keyed, so the address card keeps its "updated" note when it moves below the steps. */}
       {needsAddress ? [address, progress] : [progress, address]}
 
+      <DealPayments deal={deal} />
+
       <Card style={styles.terms}>
         {total ? (
           <View>
@@ -80,11 +83,11 @@ function DealStatus({ deal }: { deal: FarmerDeal }) {
         <ThemedText type="small" themeColor="textSecondary">
           {deal.dealStatus === "cancelled"
             ? "These were the terms before the deal was cancelled."
-            : deal.collectedOn
-              ? deal.collectedWeightKg
-                ? "The total uses the weight from the scale, which may differ from the quantity in your quote."
-                : "The total uses the quantity in your quote, because no scale weight was recorded."
-              : "The agreed price won't change, even if the daily price does. The total depends on the weight at pickup."}
+            : deal.payableAmount
+              ? "The total is the accepted weight times the agreed price."
+              : deal.collectedOn
+                ? "The estimate uses the weight from the scale. The final total uses the weight accepted after the buying team checks it."
+                : "The agreed price won't change, even if the daily price does. The total depends on the weight at pickup."}
         </ThemedText>
       </Card>
     </>

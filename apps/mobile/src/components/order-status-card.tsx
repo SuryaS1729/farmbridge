@@ -38,8 +38,11 @@ function OrderProgress({ step }: { step: number }) {
             <ThemedText
               type="label"
               themeColor={current ? "text" : "textSecondary"}
-              style={current && styles.currentLabel}
+              style={[styles.stepLabel, current && styles.currentLabel]}
               numberOfLines={1}
+              // Five names share a narrow card; shrink a little rather than cut a word off.
+              adjustsFontSizeToFit
+              minimumFontScale={0.8}
             >
               {name}
             </ThemedText>
@@ -209,6 +212,7 @@ const styles = StyleSheet.create({
   progress: { flexDirection: "row", gap: Space.one + Space.half },
   progressStep: { flex: 1, gap: Space.one + Space.half },
   bar: { height: 4, borderRadius: Radius.round },
+  stepLabel: { letterSpacing: 0.4 },
   currentLabel: { fontWeight: "700" },
   carousel: { gap: Space.three },
   // Runs edge to edge, so cards scroll in from the screen's side, not the page margin.
