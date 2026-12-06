@@ -1,0 +1,2609 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "FarmBridge API",
+    "version": "0.1.0"
+  },
+  "security": [
+    {
+      "session": []
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "session": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "better-auth.session_token",
+        "description": "The session cookie set by POST /api/auth/phone-number/verify. Send back the Set-Cookie value as it is: it is signed, so the `token` in the verify reply does not work on its own. Over HTTPS the cookie is named __Secure-better-auth.session_token. A POST to /api/auth/* that sends this cookie must also send a trusted Origin header, `farmer://` for the farmer app."
+      }
+    },
+    "schemas": {
+      "TodayPrice": {
+        "type": "object",
+        "properties": {
+          "businessDate": {
+            "type": "string",
+            "format": "date",
+            "example": "2026-12-06"
+          },
+          "price": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "businessDate": {
+                "type": "string",
+                "format": "date",
+                "example": "2026-12-06"
+              },
+              "basePricePerKg": {
+                "type": "string",
+                "pattern": "^\\d+(?:\\.\\d+)?$",
+                "example": "245.5000"
+              },
+              "basePricePerQuintal": {
+                "type": "string",
+                "pattern": "^\\d+(?:\\.\\d+)?$",
+                "example": "245.5000"
+              },
+              "currency": {
+                "type": "string",
+                "example": "INR"
+              }
+            },
+            "required": [
+              "businessDate",
+              "basePricePerKg",
+              "basePricePerQuintal",
+              "currency"
+            ],
+            "description": "Null until the admin publishes today's price."
+          }
+        },
+        "required": [
+          "businessDate",
+          "price"
+        ]
+      },
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "fields": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
+      "PriceHistory": {
+        "type": "object",
+        "properties": {
+          "range": {
+            "$ref": "#/components/schemas/PriceHistoryRange"
+          },
+          "from": {
+            "type": "string",
+            "format": "date",
+            "example": "2026-12-06"
+          },
+          "to": {
+            "type": "string",
+            "format": "date",
+            "example": "2026-12-06"
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "businessDate": {
+                  "type": "string",
+                  "format": "date",
+                  "example": "2026-12-06"
+                },
+                "basePricePerKg": {
+                  "type": "string",
+                  "pattern": "^\\d+(?:\\.\\d+)?$",
+                  "example": "245.5000"
+                }
+              },
+              "required": [
+                "businessDate",
+                "basePricePerKg"
+              ]
+            }
+          }
+        },
+        "required": [
+          "range",
+          "from",
+          "to",
+          "points"
+        ]
+      },
+      "PriceHistoryRange": {
+        "type": "string",
+        "enum": [
+          "week",
+          "month",
+          "year"
+        ]
+      },
+      "FarmerOffer": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "offeredPricePerKg": {
+            "type": "string",
+            "pattern": "^\\d+(?:\\.\\d+)?$",
+            "example": "245.5000"
+          },
+          "quantityKg": {
+            "type": "string",
+            "pattern": "^\\d+(?:\\.\\d+)?$",
+            "example": "245.5000"
+          },
+          "quantityQuintals": {
+            "type": "string",
+            "pattern": "^\\d+(?:\\.\\d+)?$",
+            "example": "245.5000"
+          },
+          "moisturePercent": {
+            "type": "string",
+            "pattern": "^\\d+(?:\\.\\d+)?$",
+            "example": "245.5000"
+          },
+          "beanCountPer100g": {
+            "type": "string",
+            "pattern": "^\\d+(?:\\.\\d+)?$",
+            "example": "245.5000"
+          },
+          "readyOn": {
+            "type": "string",
+            "format": "date",
+            "example": "2026-12-06"
+          },
+          "offerPickupLocation": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/OfferStatus"
+          },
+          "rejectionReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "submittedAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-12-06T04:30:00.000Z"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-12-06T04:30:00.000Z"
+          },
+          "dealId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "dealStatus": {
+            "$ref": "#/components/schemas/DealStatus"
+          },
+          "acceptedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "example": "2026-12-06T04:30:00.000Z"
+          },
+          "dealOfferedPricePerKg": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^\\d+(?:\\.\\d+)?$",
+            "example": "245.5000"
+          },
+          "dealQuantityKg": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^\\d+(?:\\.\\d+)?$",
+            "example": "245.5000"
+          },
+          "dealQuantityQuintals": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^\\d+(?:\\.\\d+)?$",
+            "example": "245.5000"
+          },
+          "dealMoisturePercent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^\\d+(?:\\.\\d+)?$",
+            "example": "245.5000"
+          },
+          "dealBeanCountPer100g": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^\\d+(?:\\.\\d+)?$",
+            "example": "245.5000"
+          },
+          "dealReadyOn": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "example": "2026-12-06"
+          },
+          "pickupLocation": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The deal's pickup location."
+          },
+          "pickupScheduledOn": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "example": "2026-12-06"
+          },
+          "collectedOn": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "example": "2026-12-06"
+          },
+          "collectedWeightKg": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^\\d+(?:\\.\\d+)?$",
+            "example": "245.5000"
+          },
+          "collectedWeightQuintals": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^\\d+(?:\\.\\d+)?$",
+            "example": "245.5000"
+          }
+        },
+        "required": [
+          "id",
+          "offeredPricePerKg",
+          "quantityKg",
+          "quantityQuintals",
+          "moisturePercent",
+          "beanCountPer100g",
+          "readyOn",
+          "offerPickupLocation",
+          "status",
+          "rejectionReason",
+          "submittedAt",
+          "expiresAt",
+          "dealId",
+          "dealStatus",
+          "acceptedAt",
+          "dealOfferedPricePerKg",
+          "dealQuantityKg",
+          "dealQuantityQuintals",
+          "dealMoisturePercent",
+          "dealBeanCountPer100g",
+          "dealReadyOn",
+          "pickupLocation",
+          "pickupScheduledOn",
+          "collectedOn",
+          "collectedWeightKg",
+          "collectedWeightQuintals"
+        ]
+      },
+      "OfferStatus": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "invalid_needs_revision",
+          "accepted",
+          "rejected",
+          "withdrawn",
+          "expired"
+        ]
+      },
+      "DealStatus": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "enum": [
+          "open",
+          "completed",
+          "cancelled",
+          null
+        ]
+      },
+      "Offer": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "farmerId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "dailyPriceId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "offeredPricePerKg": {
+            "type": "string",
+            "pattern": "^\\d+(?:\\.\\d+)?$",
+            "example": "245.5000"
+          },
+          "quantityKg": {
+            "type": "string",
+            "pattern": "^\\d+(?:\\.\\d+)?$",
+            "example": "245.5000"
+          },
+          "moisturePercent": {
+            "type": "string",
+            "pattern": "^\\d+(?:\\.\\d+)?$",
+            "example": "245.5000"
+          },
+          "beanCountPer100g": {
+            "type": "string",
+            "pattern": "^\\d+(?:\\.\\d+)?$",
+            "example": "245.5000"
+          },
+          "readyOn": {
+            "type": "string",
+            "format": "date",
+            "example": "2026-12-06"
+          },
+          "pickupLocation": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/OfferStatus"
+          },
+          "rejectionReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "submittedAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-12-06T04:30:00.000Z"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-12-06T04:30:00.000Z"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-12-06T04:30:00.000Z"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-12-06T04:30:00.000Z"
+          }
+        },
+        "required": [
+          "id",
+          "farmerId",
+          "dailyPriceId",
+          "offeredPricePerKg",
+          "quantityKg",
+          "moisturePercent",
+          "beanCountPer100g",
+          "readyOn",
+          "pickupLocation",
+          "status",
+          "rejectionReason",
+          "submittedAt",
+          "expiresAt",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "BelowBasePriceError": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Error"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "basePricePerKg": {
+                "type": "string",
+                "pattern": "^\\d+(?:\\.\\d+)?$",
+                "example": "245.5000"
+              }
+            },
+            "required": [
+              "basePricePerKg"
+            ]
+          }
+        ]
+      },
+      "FarmerProfile": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "aadhaarName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "village": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mandal": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "farmSizeAcres": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^\\d+(?:\\.\\d+)?$",
+            "example": "245.5000"
+          },
+          "cocoaTreeCount": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "onboardedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "example": "2026-12-06T04:30:00.000Z"
+          }
+        },
+        "required": [
+          "aadhaarName",
+          "village",
+          "mandal",
+          "farmSizeAcres",
+          "cocoaTreeCount",
+          "onboardedAt"
+        ],
+        "description": "Fields are null for profiles created before onboarding collected them."
+      },
+      "FarmerAddress": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "label": {
+            "type": "string"
+          },
+          "address": {
+            "type": "string"
+          },
+          "isDefault": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-12-06T04:30:00.000Z"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "address",
+          "isDefault",
+          "createdAt"
+        ]
+      },
+      "MaskedBankDetails": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "accountHolderName": {
+            "type": "string"
+          },
+          "accountNumberLast4": {
+            "type": "string",
+            "minLength": 4,
+            "maxLength": 4
+          },
+          "ifsc": {
+            "type": "string",
+            "minLength": 11,
+            "maxLength": 11
+          },
+          "bankName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "branchName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "upiId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-12-06T04:30:00.000Z"
+          }
+        },
+        "required": [
+          "accountHolderName",
+          "accountNumberLast4",
+          "ifsc",
+          "bankName",
+          "branchName",
+          "upiId",
+          "updatedAt"
+        ],
+        "description": "Bank details without the full account number, which is never sent back."
+      },
+      "AuthError": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string",
+            "example": "INVALID_OTP"
+          }
+        },
+        "required": [
+          "message"
+        ]
+      },
+      "AuthUser": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "description": "The phone number until onboarding saves the name as on Aadhaar."
+          },
+          "email": {
+            "type": "string",
+            "description": "A placeholder address; farmers have no email."
+          },
+          "emailVerified": {
+            "type": "boolean"
+          },
+          "image": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "phoneNumber": {
+            "type": "string"
+          },
+          "phoneNumberVerified": {
+            "type": "boolean"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "farmer",
+              "admin"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-12-06T04:30:00.000Z"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-12-06T04:30:00.000Z"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "email",
+          "emailVerified",
+          "phoneNumber",
+          "phoneNumberVerified",
+          "role",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "AuthSession": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "userId": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-12-06T04:30:00.000Z"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-12-06T04:30:00.000Z"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-12-06T04:30:00.000Z"
+          }
+        },
+        "required": [
+          "id",
+          "userId",
+          "expiresAt",
+          "createdAt",
+          "updatedAt"
+        ]
+      }
+    },
+    "parameters": {}
+  },
+  "paths": {
+    "/api/prices/today": {
+      "get": {
+        "tags": [
+          "Prices"
+        ],
+        "summary": "Today's published cocoa base price",
+        "responses": {
+          "200": {
+            "description": "Today's business date and price, if published.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TodayPrice"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Phone number not verified, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The request could not be completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/prices/history": {
+      "get": {
+        "tags": [
+          "Prices"
+        ],
+        "summary": "Published cocoa prices for the last week, month or year",
+        "description": "Oldest first. Days with no published price are left out.",
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/PriceHistoryRange"
+            },
+            "required": false,
+            "name": "range",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Prices in the range.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PriceHistory"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown range.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Phone number not verified, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The request could not be completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/offers/mine": {
+      "get": {
+        "tags": [
+          "Offers"
+        ],
+        "summary": "The farmer's quotes and deals, newest first",
+        "description": "Marks open quotes past their expiry as expired first. At most 100.",
+        "responses": {
+          "200": {
+            "description": "The farmer's quotes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "offers": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/FarmerOffer"
+                      }
+                    }
+                  },
+                  "required": [
+                    "offers"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Phone number not verified, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The request could not be completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/deals/{dealId}/pickup-location": {
+      "post": {
+        "tags": [
+          "Offers"
+        ],
+        "summary": "Set or change where an open deal's cocoa is collected",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "dealId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "pickupLocation": {
+                    "type": "string",
+                    "minLength": 5,
+                    "maxLength": 500
+                  }
+                },
+                "required": [
+                  "pickupLocation"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The saved pickup location.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "pickupLocation": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "pickupLocation"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid deal ID or pickup location.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Phone number not verified, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Deal not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The deal is closed or the cocoa has already been collected.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The request could not be completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/offers": {
+      "post": {
+        "tags": [
+          "Offers"
+        ],
+        "summary": "Submit a cocoa quote at or above today's base price",
+        "description": "Give exactly one of pickupAddressId or newPickupAddress. A new address is also saved for next time. The quote expires at the end of the business day.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "pickupAddressId": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "newPickupAddress": {
+                        "type": "object",
+                        "properties": {
+                          "label": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 40
+                          },
+                          "address": {
+                            "type": "string",
+                            "minLength": 5,
+                            "maxLength": 500
+                          }
+                        },
+                        "required": [
+                          "label",
+                          "address"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "offeredPricePerKg": {
+                        "type": "string",
+                        "pattern": "^\\d{1,10}(?:\\.\\d{1,2})?$"
+                      },
+                      "moisturePercent": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 100
+                      },
+                      "beanCountPer100g": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "readyOn": {
+                        "type": "string",
+                        "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                      },
+                      "quantityUnit": {
+                        "type": "string",
+                        "enum": [
+                          "kg"
+                        ]
+                      },
+                      "quantity": {
+                        "type": "string",
+                        "pattern": "^\\d{1,9}(?:\\.\\d{1,3})?$"
+                      }
+                    },
+                    "required": [
+                      "offeredPricePerKg",
+                      "moisturePercent",
+                      "beanCountPer100g",
+                      "readyOn",
+                      "quantityUnit",
+                      "quantity"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "pickupAddressId": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "newPickupAddress": {
+                        "type": "object",
+                        "properties": {
+                          "label": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 40
+                          },
+                          "address": {
+                            "type": "string",
+                            "minLength": 5,
+                            "maxLength": 500
+                          }
+                        },
+                        "required": [
+                          "label",
+                          "address"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "offeredPricePerKg": {
+                        "type": "string",
+                        "pattern": "^\\d{1,10}(?:\\.\\d{1,2})?$"
+                      },
+                      "moisturePercent": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 100
+                      },
+                      "beanCountPer100g": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "readyOn": {
+                        "type": "string",
+                        "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                      },
+                      "quantityUnit": {
+                        "type": "string",
+                        "enum": [
+                          "quintal"
+                        ]
+                      },
+                      "quantity": {
+                        "type": "string",
+                        "pattern": "^\\d{1,7}(?:\\.\\d{1,2})?$"
+                      }
+                    },
+                    "required": [
+                      "offeredPricePerKg",
+                      "moisturePercent",
+                      "beanCountPer100g",
+                      "readyOn",
+                      "quantityUnit",
+                      "quantity"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The submitted quote.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "offer": {
+                      "$ref": "#/components/schemas/Offer"
+                    }
+                  },
+                  "required": [
+                    "offer"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid quote details, no single pickup address, or a ready date in the past.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Phone number not verified, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No price published today, an active quote already exists, the saved address is gone, or the address limit is reached.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The offer price is below today's base price.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BelowBasePriceError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The request could not be completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/offers/{offerId}/revise": {
+      "post": {
+        "tags": [
+          "Offers"
+        ],
+        "summary": "Change an open quote",
+        "description": "Allowed until the buying team decides. The revised quote goes back to pending and keeps its original expiry.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "offerId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "pickupAddressId": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "newPickupAddress": {
+                        "type": "object",
+                        "properties": {
+                          "label": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 40
+                          },
+                          "address": {
+                            "type": "string",
+                            "minLength": 5,
+                            "maxLength": 500
+                          }
+                        },
+                        "required": [
+                          "label",
+                          "address"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "offeredPricePerKg": {
+                        "type": "string",
+                        "pattern": "^\\d{1,10}(?:\\.\\d{1,2})?$"
+                      },
+                      "moisturePercent": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 100
+                      },
+                      "beanCountPer100g": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "readyOn": {
+                        "type": "string",
+                        "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                      },
+                      "quantityUnit": {
+                        "type": "string",
+                        "enum": [
+                          "kg"
+                        ]
+                      },
+                      "quantity": {
+                        "type": "string",
+                        "pattern": "^\\d{1,9}(?:\\.\\d{1,3})?$"
+                      }
+                    },
+                    "required": [
+                      "offeredPricePerKg",
+                      "moisturePercent",
+                      "beanCountPer100g",
+                      "readyOn",
+                      "quantityUnit",
+                      "quantity"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "pickupAddressId": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "newPickupAddress": {
+                        "type": "object",
+                        "properties": {
+                          "label": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 40
+                          },
+                          "address": {
+                            "type": "string",
+                            "minLength": 5,
+                            "maxLength": 500
+                          }
+                        },
+                        "required": [
+                          "label",
+                          "address"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "offeredPricePerKg": {
+                        "type": "string",
+                        "pattern": "^\\d{1,10}(?:\\.\\d{1,2})?$"
+                      },
+                      "moisturePercent": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 100
+                      },
+                      "beanCountPer100g": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "readyOn": {
+                        "type": "string",
+                        "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                      },
+                      "quantityUnit": {
+                        "type": "string",
+                        "enum": [
+                          "quintal"
+                        ]
+                      },
+                      "quantity": {
+                        "type": "string",
+                        "pattern": "^\\d{1,7}(?:\\.\\d{1,2})?$"
+                      }
+                    },
+                    "required": [
+                      "offeredPricePerKg",
+                      "moisturePercent",
+                      "beanCountPer100g",
+                      "readyOn",
+                      "quantityUnit",
+                      "quantity"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The revised quote.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "offer": {
+                      "$ref": "#/components/schemas/Offer"
+                    }
+                  },
+                  "required": [
+                    "offer"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid quote details, no single pickup address, or a ready date in the past.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Phone number not verified, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Quote not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The quote has already been decided, no price is published today, the saved address is gone, or the address limit is reached.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "The quote expired at the end of the day.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The offer price is below today's base price.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BelowBasePriceError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The request could not be completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/farmer/profile": {
+      "get": {
+        "tags": [
+          "Farmer"
+        ],
+        "summary": "The signed-in farmer's onboarding details",
+        "responses": {
+          "200": {
+            "description": "The profile, or null before onboarding.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "profile": {
+                      "$ref": "#/components/schemas/FarmerProfile"
+                    },
+                    "onboarded": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "profile",
+                    "onboarded"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Phone number not verified, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The request could not be completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Farmer"
+        ],
+        "summary": "Save the farmer's onboarding details",
+        "description": "Also replaces the account's placeholder name with the name as on Aadhaar.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "aadhaarName": {
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 100
+                  },
+                  "village": {
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 80
+                  },
+                  "mandal": {
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 80
+                  },
+                  "farmSizeAcres": {
+                    "type": "string",
+                    "pattern": "^\\d{1,6}(?:\\.\\d{1,2})?$"
+                  },
+                  "cocoaTreeCount": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 10000000
+                  }
+                },
+                "required": [
+                  "aadhaarName",
+                  "village",
+                  "mandal",
+                  "farmSizeAcres",
+                  "cocoaTreeCount"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The saved profile.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "profile": {
+                      "$ref": "#/components/schemas/FarmerProfile"
+                    },
+                    "onboarded": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "profile",
+                    "onboarded"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid farm details.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Phone number not verified, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The request could not be completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/farmer/addresses": {
+      "get": {
+        "tags": [
+          "Farmer"
+        ],
+        "summary": "The farmer's saved pickup addresses",
+        "description": "Default address first, then oldest first.",
+        "responses": {
+          "200": {
+            "description": "Saved addresses.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "addresses": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/FarmerAddress"
+                      }
+                    }
+                  },
+                  "required": [
+                    "addresses"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Phone number not verified, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The request could not be completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Farmer"
+        ],
+        "summary": "Save a new pickup address",
+        "description": "The first address always becomes the default. Up to 10 addresses.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 40
+                  },
+                  "address": {
+                    "type": "string",
+                    "minLength": 5,
+                    "maxLength": 500
+                  },
+                  "isDefault": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "label",
+                  "address"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The saved address.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "address": {
+                      "$ref": "#/components/schemas/FarmerAddress"
+                    }
+                  },
+                  "required": [
+                    "address"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid address details.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Phone number not verified, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The farmer already has the maximum number of addresses.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The request could not be completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/farmer/addresses/{addressId}": {
+      "patch": {
+        "tags": [
+          "Farmer"
+        ],
+        "summary": "Rename or edit a saved address",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "addressId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 40
+                  },
+                  "address": {
+                    "type": "string",
+                    "minLength": 5,
+                    "maxLength": 500
+                  }
+                },
+                "required": [
+                  "label",
+                  "address"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The updated address.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "address": {
+                      "$ref": "#/components/schemas/FarmerAddress"
+                    }
+                  },
+                  "required": [
+                    "address"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid address ID or address details.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Phone number not verified, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Address not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The request could not be completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Farmer"
+        ],
+        "summary": "Delete a saved address",
+        "description": "Quotes and deals keep their own copy of the address. Deleting the default promotes the newest remaining address.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "addressId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The address was deleted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "deleted": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "deleted"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid address ID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Phone number not verified, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Address not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The request could not be completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/farmer/addresses/{addressId}/default": {
+      "post": {
+        "tags": [
+          "Farmer"
+        ],
+        "summary": "Make a saved address the default",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "addressId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The address is now the default.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "isDefault": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "isDefault"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid address ID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Phone number not verified, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Address not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The request could not be completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/farmer/bank-details": {
+      "get": {
+        "tags": [
+          "Farmer"
+        ],
+        "summary": "The farmer's bank details, masked",
+        "responses": {
+          "200": {
+            "description": "The masked details, or null if none are saved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "bankDetails": {
+                      "$ref": "#/components/schemas/MaskedBankDetails"
+                    }
+                  },
+                  "required": [
+                    "bankDetails"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Phone number not verified, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The request could not be completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Farmer"
+        ],
+        "summary": "Save or replace the farmer's bank details",
+        "description": "The account number is stored encrypted. Spaces and dashes in it are removed.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "accountHolderName": {
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 100
+                  },
+                  "accountNumber": {
+                    "type": "string"
+                  },
+                  "ifsc": {
+                    "type": "string",
+                    "pattern": "^[A-Z]{4}0[A-Z0-9]{6}$"
+                  },
+                  "bankName": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 100
+                  },
+                  "branchName": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 100
+                  },
+                  "upiId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "accountHolderName",
+                  "accountNumber",
+                  "ifsc"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The saved details, masked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "bankDetails": {
+                      "$ref": "#/components/schemas/MaskedBankDetails"
+                    }
+                  },
+                  "required": [
+                    "bankDetails"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid bank details.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Phone number not verified, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The request could not be completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Bank details are not available right now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/phone-number/send-otp": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Text a 6-digit sign-in code to a phone number",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "phoneNumber": {
+                    "type": "string",
+                    "description": "E.164, with the +91 country code.",
+                    "example": "+919876543210"
+                  }
+                },
+                "required": [
+                  "phoneNumber"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The code was sent.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "More than 10 phone-number requests in a minute.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/phone-number/verify": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Check the code and sign in, creating the account on first sign-in",
+        "description": "Sets the session cookie. A wrong code can be retried until 3 attempts are used, then a new code is needed.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "phoneNumber": {
+                    "type": "string",
+                    "description": "E.164, with the +91 country code.",
+                    "example": "+919876543210"
+                  },
+                  "code": {
+                    "type": "string",
+                    "example": "123456"
+                  }
+                },
+                "required": [
+                  "phoneNumber",
+                  "code"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Signed in. The session is in the Set-Cookie header.",
+            "headers": {
+              "set-cookie": {
+                "schema": {
+                  "type": "string",
+                  "description": "better-auth.session_token=<signed token>; ..."
+                },
+                "required": true,
+                "description": "better-auth.session_token=<signed token>; ..."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "boolean"
+                    },
+                    "token": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Unsigned; use the cookie instead."
+                    },
+                    "user": {
+                      "$ref": "#/components/schemas/AuthUser"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "token",
+                    "user"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Wrong, expired or unknown code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Too many wrong attempts for this code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "More than 10 phone-number requests in a minute.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/get-session": {
+      "get": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "The signed-in user and session",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The session, or null when not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "session": {
+                      "$ref": "#/components/schemas/AuthSession"
+                    },
+                    "user": {
+                      "$ref": "#/components/schemas/AuthUser"
+                    }
+                  },
+                  "required": [
+                    "session",
+                    "user"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/sign-out": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "End the session",
+        "description": "Needs the trusted Origin header, because it sends the session cookie.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Signed out; the cookie is cleared.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "success"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing or untrusted Origin header.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "webhooks": {}
+}

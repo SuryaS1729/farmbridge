@@ -4,7 +4,8 @@ import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
 import { createDb } from "./db/client";
 import { createAuth } from "./auth";
-import { registerAuthDocs, sessionSecurity } from "./openapi/auth-docs";
+import { registerAuthDocs } from "./openapi/auth-docs";
+import { buildOpenApiDocument } from "./openapi/document";
 import adminRoutes from "./routes/admin";
 import bankDetailRoutes from "./routes/bank-details";
 import farmerRoutes from "./routes/farmer";
@@ -54,14 +55,7 @@ app.get("/doc", (c) => {
     return c.notFound();
   }
 
-  return c.json(
-    app.getOpenAPI31Document({
-      openapi: "3.1.0",
-      info: { title: "FarmBridge API", version: "0.1.0" },
-      // Every route needs a signed-in session unless it says otherwise.
-      security: sessionSecurity,
-    }),
-  );
+  return c.json(buildOpenApiDocument(app));
 });
 
 app.all("/api/auth/*", async (c) => {
