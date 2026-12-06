@@ -9,23 +9,17 @@ import {
 import { router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { DealCard } from "@/components/deal-card";
 import { LivePriceCard, type PriceUnit } from "@/components/live-price-card";
+import { OrderCarousel, OrderStatusCard } from "@/components/order-status-card";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { Icon } from "@/components/ui/icon";
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
 import { Space } from "@/constants/theme";
 import { useRefreshOnFocus } from "@/hooks/use-refresh-on-focus";
 import { useTheme } from "@/hooks/use-theme";
-import {
-  findActiveDeals,
-  findOpenQuote,
-  formatPricePerKg,
-  formatQuantity,
-} from "@/lib/farmbridge-api";
-import { isDeal } from "@/lib/deals";
+import { findOpenQuote } from "@/lib/farmbridge-api";
+import { findOrderStatuses } from "@/lib/order-status";
 import { profileQuery, queryKeys, quotesQuery, todayPriceQuery } from "@/lib/queries";
 
 export default function FarmerHomeScreen() {
@@ -41,8 +35,8 @@ export default function FarmerHomeScreen() {
   useRefreshOnFocus(queryKeys.todayPrice, queryKeys.quotes);
   const price = priceQuery.data?.price ?? null;
   const openQuote = findOpenQuote(quotesResult.data?.offers);
-  const needsRevision = openQuote?.status === "invalid_needs_revision";
-  const activeDeals = findActiveDeals(quotesResult.data?.offers).filter(isDeal);
+  // The open quote and active deals, each with its stage; the most urgent comes first.
+  const orders = findOrderStatuses(quotesResult.data?.offers);
 
   // Already cached by the onboarding check in _layout, so this costs no extra request.
   const profile = useQuery(profileQuery);
@@ -118,37 +112,10 @@ export default function FarmerHomeScreen() {
           </ThemedText>
         </Pressable>
 
-        {activeDeals.map((deal) => (
-          <DealCard key={deal.dealId} deal={deal} />
-        ))}
-
-        {openQuote ? (
-          <Card style={styles.priceCard}>
-            <View style={styles.priceHeading}>
-              <ThemedText type="label" themeColor="textSecondary">
-                YOUR OPEN QUOTE
-              </ThemedText>
-              <ThemedText type="label" themeColor={needsRevision ? "text" : "textSecondary"}>
-                {needsRevision ? "NEEDS A NEW PRICE" : "WITH THE BUYING TEAM"}
-              </ThemedText>
-            </View>
-            <ThemedText type="figure">
-              ₹{formatPricePerKg(openQuote.offeredPricePerKg)}/kg ·{" "}
-              {formatQuantity(openQuote.quantityQuintals, openQuote.quantityKg)}
-            </ThemedText>
-            <ThemedText themeColor="textSecondary">
-              {needsRevision
-                ? "Today's price went up above your offer. Raise your offer price so the buying team can accept it."
-                : "The buying team is reviewing it. You can change any detail until they decide."}{" "}
-              It expires at the end of today.
-            </ThemedText>
-            <Button
-              label={needsRevision ? "Revise my price  →" : "Change my quote"}
-              variant={needsRevision ? undefined : "outline"}
-              onPress={() => router.push(`../quote?offerId=${openQuote.id}`)}
-              disabled={!price || loadingPrice}
-            />
-          </Card>
+        {orders.length === 1 ? (
+          <OrderStatusCard status={orders[0]} actionDisabled={!price || loadingPrice} />
+        ) : orders.length > 1 ? (
+          <OrderCarousel orders={orders} actionDisabled={!price || loadingPrice} />
         ) : null}
       </ScrollView>
     </ThemedView>
@@ -185,10 +152,6 @@ const styles = StyleSheet.create({
   intro: {
     gap: Space.two,
   },
-  priceCard: {
-    gap: Space.three,
-    padding: Space.four,
-  },
   historyLink: {
     alignSelf: "flex-start",
     // Sits close under the price card it belongs to, against the page's section gap.
@@ -203,11 +166,5 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: Space.one,
     paddingVertical: Space.one,
-  },
-  priceHeading: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    gap: Space.two,
   },
 });

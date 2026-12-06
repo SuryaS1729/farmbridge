@@ -1,0 +1,164 @@
+import { isDeal, type FarmerDeal } from "@/lib/deals";
+import {
+  dealStage,
+  findActiveDeals,
+  findOpenQuote,
+  formatDateForIndia,
+  formatPricePerKg,
+  formatQuantity,
+  todayInIndia,
+  type FarmerOffer,
+} from "@/lib/farmbridge-api";
+
+/** Where a farmer's order is, as Home shows it. One picture and one step per stage. */
+export type OrderStage =
+  | "reviewing"
+  | "needs_revision"
+  | "accepted"
+  | "needs_address"
+  | "scheduled"
+  | "pickup_today"
+  | "pickup_overdue"
+  | "collected";
+
+/** The four steps on the card's progress bar. A collected deal has passed all of them. */
+export const ORDER_STEPS = ["Review", "Accepted", "Date set", "Pickup"] as const;
+
+const STEP: Record<OrderStage, number> = {
+  reviewing: 1,
+  needs_revision: 1,
+  accepted: 2,
+  needs_address: 2,
+  scheduled: 3,
+  pickup_today: 4,
+  pickup_overdue: 4,
+  collected: ORDER_STEPS.length + 1,
+};
+
+// Most urgent first, so the card the farmer must act on today sits on top.
+const PRIORITY: Record<OrderStage, number> = {
+  pickup_today: 0,
+  pickup_overdue: 1,
+  needs_address: 2,
+  needs_revision: 3,
+  scheduled: 4,
+  accepted: 5,
+  reviewing: 6,
+  collected: 7,
+};
+
+export type OrderAction =
+  | { kind: "edit_quote"; label: string; offerId: string; primary: boolean }
+  | { kind: "open_deal"; label: string; dealId: string; primary: boolean };
+
+export type OrderStatus = {
+  key: string;
+  stage: OrderStage;
+  /** 1–4 for the step in progress; 5 once the cocoa is collected. */
+  step: number;
+  eyebrow: string;
+  headline: string;
+  /** Quantity and price, in one line. */
+  terms: string | null;
+  message: string;
+  /** Set for a deal: tapping the card opens its status screen. */
+  dealId: string | null;
+  action: OrderAction | null;
+};
+
+function terms(quintals: string | null, kg: string | null, pricePerKg: string | null) {
+  if (!quintals || !kg || !pricePerKg) return null;
+  return `${formatQuantity(quintals, kg)} at ₹${formatPricePerKg(pricePerKg)}/kg`;
+}
+
+/** Whole days from one ISO date to another. */
+function daysBetween(from: string, to: string) {
+  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
+}
+
+function quoteStatus(quote: FarmerOffer): OrderStatus {
+  const revise = quote.status === "invalid_needs_revision";
+  return {
+    key: `quote-${quote.id}`,
+    stage: revise ? "needs_revision" : "reviewing",
+    step: STEP.reviewing,
+    eyebrow: "YOUR QUOTE",
+    headline: revise ? "Raise your price" : "Reviewing your quote",
+    terms: terms(quote.quantityQuintals, quote.quantityKg, quote.offeredPricePerKg),
+    message: revise
+      ? "Today's price went above your offer. Revise it so the buying team can accept. It expires at the end of today."
+      : "The buying team is looking at it now. You can change it until they decide. It expires at the end of today.",
+    dealId: null,
+    action: {
+      kind: "edit_quote",
+      label: revise ? "Revise my price  →" : "Change my quote",
+      offerId: quote.id,
+      primary: revise,
+    },
+  };
+}
+
+function dealStatus(deal: FarmerDeal): OrderStatus {
+  const base = {
+    key: `deal-${deal.dealId}`,
+    eyebrow: "YOUR DEAL",
+    terms: terms(deal.dealQuantityQuintals, deal.dealQuantityKg, deal.dealOfferedPricePerKg),
+    dealId: deal.dealId,
+    action: null,
+  };
+  const make = (stage: OrderStage, headline: string, message: string, action: OrderAction | null = null) => ({
+    ...base,
+    stage,
+    step: STEP[stage],
+    headline,
+    message,
+    action,
+  });
+
+  switch (dealStage(deal)) {
+    case "needs_address":
+      return make(
+        "needs_address",
+        "Quote accepted",
+        "Choose a pickup address so the buying team can send a driver.",
+        { kind: "open_deal", label: "Choose pickup address  →", dealId: deal.dealId, primary: true },
+      );
+    case "awaiting_schedule":
+      return make("accepted", "Quote accepted", "The buying team will set a pickup date soon.");
+    case "pickup_scheduled": {
+      const date = deal.pickupScheduledOn!;
+      const days = daysBetween(todayInIndia(), date);
+      if (days === 0) {
+        return make("pickup_today", "Pickup is today", "The driver comes today. Keep your cocoa packed and ready.");
+      }
+      if (days < 0) {
+        return make(
+          "pickup_overdue",
+          `Pickup was due ${formatDateForIndia(date)}`,
+          "The collection hasn't been recorded yet. If the driver hasn't come, keep your cocoa ready.",
+        );
+      }
+      return make(
+        "scheduled",
+        `Pickup on ${formatDateForIndia(date)}`,
+        `${days === 1 ? "Tomorrow" : `In ${days} days`}. Keep your cocoa ready at your pickup address.`,
+      );
+    }
+    case "collected":
+      return make(
+        "collected",
+        "Cocoa collected",
+        deal.collectedWeightQuintals && deal.collectedWeightKg
+          ? `The driver collected ${formatQuantity(deal.collectedWeightQuintals, deal.collectedWeightKg)} on ${formatDateForIndia(deal.collectedOn!)}.`
+          : `The driver collected it on ${formatDateForIndia(deal.collectedOn!)}.`,
+      );
+  }
+}
+
+/** The open quote and every active deal, most urgent first. */
+export function findOrderStatuses(quotes: FarmerOffer[] | undefined): OrderStatus[] {
+  const open = findOpenQuote(quotes);
+  const statuses = findActiveDeals(quotes).filter(isDeal).map(dealStatus);
+  if (open) statuses.push(quoteStatus(open));
+  return statuses.sort((a, b) => PRIORITY[a.stage] - PRIORITY[b.stage]);
+}
