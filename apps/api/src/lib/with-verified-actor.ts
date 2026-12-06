@@ -3,7 +3,8 @@ import type { Context } from "hono";
 import { createAuth } from "../auth";
 import { createDb } from "../db/client";
 
-type ApiContext = Context<{ Bindings: CloudflareBindings }>;
+// Any route's context: plain Hono routes and OpenAPI routes (which carry validated input) both fit.
+type ApiContext = Context<{ Bindings: CloudflareBindings }, any, any>;
 type AuthDatabase = ReturnType<typeof createDb>["db"];
 type Role = "farmer" | "admin";
 
@@ -13,11 +14,16 @@ export type Actor = {
   phoneNumber: string | null;
 };
 
-export async function withVerifiedActor(
+/**
+ * Runs the handler for a signed-in user with a verified phone number and an allowed role.
+ * Generic over the handler's response so OpenAPI routes keep their typed responses; the
+ * 401, 403 and 500 replies it adds itself are typed too.
+ */
+export async function withVerifiedActor<R extends Response>(
   c: ApiContext,
   allowedRoles: readonly Role[],
-  handler: (db: AuthDatabase, actor: Actor) => Promise<Response>,
-): Promise<Response> {
+  handler: (db: AuthDatabase, actor: Actor) => Promise<R>,
+) {
   const { client, db } = createDb(c.env.HYPERDRIVE.connectionString);
 
   try {

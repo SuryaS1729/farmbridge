@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { Hono } from "hono";
+import { OpenAPIHono } from "@hono/zod-openapi";
 import { cors } from "hono/cors";
 import { createDb } from "./db/client";
 import { createAuth } from "./auth";
@@ -9,7 +9,7 @@ import farmerRoutes from "./routes/farmer";
 import offerRoutes from "./routes/offers";
 import priceRoutes from "./routes/prices";
 
-const app = new Hono<{ Bindings: CloudflareBindings }>();
+const app = new OpenAPIHono<{ Bindings: CloudflareBindings }>();
 
 app.use(
   "/api/*",
@@ -28,6 +28,21 @@ app.route("/", farmerRoutes);
 app.route("/", bankDetailRoutes);
 
 app.get("/", (c) => c.text("Hello Sahithi!"));
+
+// The API contract, for generating clients. Local only, so production doesn't list its routes.
+app.get("/doc", (c) => {
+  const { hostname } = new URL(c.req.url);
+  if (hostname !== "localhost" && hostname !== "127.0.0.1") {
+    return c.notFound();
+  }
+
+  return c.json(
+    app.getOpenAPI31Document({
+      openapi: "3.1.0",
+      info: { title: "FarmBridge API", version: "0.1.0" },
+    }),
+  );
+});
 
 app.all("/api/auth/*", async (c) => {
   const { client, db } = createDb(c.env.HYPERDRIVE.connectionString);

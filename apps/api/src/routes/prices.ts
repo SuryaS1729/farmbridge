@@ -1,5 +1,5 @@
 import { and, asc, eq, gte, lt, lte } from "drizzle-orm";
-import { Hono } from "hono";
+import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 
 import { getBusinessDate } from "../lib/business-date";
 import { withVerifiedActor } from "../lib/with-verified-actor";
@@ -11,10 +11,40 @@ import {
   quintalPriceToKilogramPrice,
 } from "../validation/quotes";
 import { commodities, dailyPrices, offers, priceRevisions } from "../db/schema";
+import { decimalString, isoDate, verifiedActorErrors } from "../openapi/common";
 
-const routes = new Hono<{ Bindings: CloudflareBindings }>();
+const routes = new OpenAPIHono<{ Bindings: CloudflareBindings }>();
 
-routes.get("/api/prices/today", (c) =>
+const todayPriceSchema = z
+  .object({
+    businessDate: isoDate,
+    price: z
+      .object({
+        businessDate: isoDate,
+        basePricePerKg: decimalString,
+        basePricePerQuintal: decimalString,
+        currency: z.string().openapi({ example: "INR" }),
+      })
+      .nullable()
+      .openapi({ description: "Null until the admin publishes today's price." }),
+  })
+  .openapi("TodayPrice");
+
+const getTodayPriceRoute = createRoute({
+  method: "get",
+  path: "/api/prices/today",
+  tags: ["Prices"],
+  summary: "Today's published cocoa base price",
+  responses: {
+    200: {
+      description: "Today's business date and price, if published.",
+      content: { "application/json": { schema: todayPriceSchema } },
+    },
+    ...verifiedActorErrors,
+  },
+});
+
+routes.openapi(getTodayPriceRoute, (c) =>
   withVerifiedActor(c, ["farmer", "admin"], async (db) => {
     const businessDate = getBusinessDate();
     const [price] = await db
@@ -43,7 +73,7 @@ routes.get("/api/prices/today", (c) =>
             basePricePerQuintal: kilogramPriceToQuintalPrice(price.basePricePerQuintal),
           }
         : null,
-    });
+    }, 200);
   }),
 );
 
