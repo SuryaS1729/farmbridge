@@ -61,7 +61,7 @@ function Layer({ x, y, w, h, style, children }: {
 }
 
 /** line: moss strokes; fill: paper; pop: leaf green; ink: dark details (light in dark mode); tile: the tile behind. */
-type Colors = { line: string; fill: string; pop: string; ink: string; tile: string };
+type Colors = { line: string; fill: string; pop: string; ink: string; tile: string; muted: string };
 
 /** A sheet of paper with a magnifying glass tracing a slow figure of eight over it. */
 function Reviewing({ c }: { c: Colors }) {
@@ -319,6 +319,30 @@ function Collected({ c }: { c: Colors }) {
   );
 }
 
+/** A faded sack with a cross badge, breathing slowly: nothing more will happen to this deal. */
+function Cancelled({ c }: { c: Colors }) {
+  const t = useLoop(3600, 0);
+  const badge = useAnimatedStyle(() => ({ opacity: 0.75 + 0.25 * Math.sin(t.value * TAU) }));
+  return (
+    <>
+      <Layer x={0} y={0} w={SIZE} h={SIZE} style={{ opacity: 0.45 }}>
+        <Path
+          d="M25 30 C25 26 29 24 31 22 L28 15 H44 L41 22 C43 24 47 26 47 30 L50 50 C50 55 46 58 41 58 H31 C26 58 22 55 22 50 Z"
+          fill={c.fill}
+          stroke={c.line}
+          strokeWidth={2}
+          strokeLinejoin="round"
+        />
+        <Line x1={30} y1={22} x2={42} y2={22} stroke={c.line} strokeWidth={3} strokeLinecap="round" />
+      </Layer>
+      <Layer x={44} y={12} w={20} h={20} style={badge}>
+        <Circle cx={10} cy={10} r={9} fill={c.muted} />
+        <Path d="M7 7 L13 13 M13 7 L7 13" stroke={c.fill} strokeWidth={2.5} strokeLinecap="round" />
+      </Layer>
+    </>
+  );
+}
+
 const ART: Record<OrderStage, (props: { c: Colors }) => ReactNode> = {
   reviewing: Reviewing,
   needs_revision: Revise,
@@ -328,6 +352,7 @@ const ART: Record<OrderStage, (props: { c: Colors }) => ReactNode> = {
   pickup_today: Pickup,
   pickup_overdue: Pickup,
   collected: Collected,
+  cancelled: Cancelled,
 };
 
 /** A small looping picture of the order's stage, on a soft green tile. Decorative only. */
@@ -340,6 +365,7 @@ export function OrderStatusArt({ stage }: { stage: OrderStage }) {
     pop: theme.progress,
     ink: theme.text,
     tile: theme.accentSoft,
+    muted: theme.textSecondary,
   };
   return (
     <View

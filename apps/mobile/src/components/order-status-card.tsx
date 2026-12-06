@@ -72,8 +72,12 @@ export function OrderStatusCard({
   width?: number;
 }) {
   const theme = useTheme();
-  const done = status.step > ORDER_STEPS.length;
-  const stepLabel = done ? "DONE" : `STEP ${status.step} OF ${ORDER_STEPS.length}`;
+  const cancelled = status.stage === "cancelled";
+  const stepLabel = cancelled
+    ? "CANCELLED"
+    : status.step > ORDER_STEPS.length
+      ? "DONE"
+      : `STEP ${status.step} OF ${ORDER_STEPS.length}`;
 
   const card = (
     <Card style={[styles.card, width !== undefined && (status.dealId ? styles.fill : { width })]}>
@@ -99,7 +103,7 @@ export function OrderStatusCard({
         {status.dealId ? <Icon name="chevronRight" color={theme.textSecondary} /> : null}
       </View>
 
-      <OrderProgress step={status.step} />
+      {cancelled ? null : <OrderProgress step={status.step} />}
 
       <ThemedText themeColor="textSecondary">{status.message}</ThemedText>
 

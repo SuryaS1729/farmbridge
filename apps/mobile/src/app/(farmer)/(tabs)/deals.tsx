@@ -4,7 +4,7 @@ import { useState } from "react";
 import { ActivityIndicator, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { DealCard } from "@/components/deal-card";
+import { OrderStatusCard } from "@/components/order-status-card";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ThemedText } from "@/components/themed-text";
@@ -13,6 +13,7 @@ import { Space } from "@/constants/theme";
 import { useRefreshOnFocus } from "@/hooks/use-refresh-on-focus";
 import { useTheme } from "@/hooks/use-theme";
 import { isDeal } from "@/lib/deals";
+import { dealOrderStatus } from "@/lib/order-status";
 import { loadState, queryKeys, quotesQuery } from "@/lib/queries";
 
 export default function DealsScreen() {
@@ -79,7 +80,7 @@ export default function DealsScreen() {
             <View key={section.title} style={styles.section}>
               <ThemedText type="label" themeColor="textSecondary">{section.title}</ThemedText>
               {section.deals.map((deal) => (
-                <DealCard key={deal.dealId} deal={deal} />
+                <OrderStatusCard key={deal.dealId} status={dealOrderStatus(deal)} />
               ))}
             </View>
           ))

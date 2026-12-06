@@ -19,7 +19,8 @@ export type OrderStage =
   | "scheduled"
   | "pickup_today"
   | "pickup_overdue"
-  | "collected";
+  | "collected"
+  | "cancelled";
 
 /** The four steps on the card's progress bar. A collected deal has passed all of them. */
 export const ORDER_STEPS = ["Review", "Accepted", "Date set", "Pickup"] as const;
@@ -33,6 +34,8 @@ const STEP: Record<OrderStage, number> = {
   pickup_today: 4,
   pickup_overdue: 4,
   collected: ORDER_STEPS.length + 1,
+  // Off the steps altogether: the card shows no progress bar.
+  cancelled: 0,
 };
 
 // Most urgent first, so the card the farmer must act on today sits on top.
@@ -45,6 +48,7 @@ const PRIORITY: Record<OrderStage, number> = {
   accepted: 5,
   reviewing: 6,
   collected: 7,
+  cancelled: 8,
 };
 
 export type OrderAction =
@@ -54,7 +58,7 @@ export type OrderAction =
 export type OrderStatus = {
   key: string;
   stage: OrderStage;
-  /** 1–4 for the step in progress; 5 once the cocoa is collected. */
+  /** 1–4 for the step in progress; 5 once the cocoa is collected; 0 if cancelled. */
   step: number;
   eyebrow: string;
   headline: string;
@@ -98,7 +102,8 @@ function quoteStatus(quote: FarmerOffer): OrderStatus {
   };
 }
 
-function dealStatus(deal: FarmerDeal): OrderStatus {
+/** A deal's card, for Home and the Deals tab. */
+export function dealOrderStatus(deal: FarmerDeal): OrderStatus {
   const base = {
     key: `deal-${deal.dealId}`,
     eyebrow: "YOUR DEAL",
@@ -114,6 +119,10 @@ function dealStatus(deal: FarmerDeal): OrderStatus {
     message,
     action,
   });
+
+  if (deal.dealStatus === "cancelled") {
+    return make("cancelled", "Deal cancelled", "No driver will come for this cocoa.");
+  }
 
   switch (dealStage(deal)) {
     case "needs_address":
@@ -158,7 +167,7 @@ function dealStatus(deal: FarmerDeal): OrderStatus {
 /** The open quote and every active deal, most urgent first. */
 export function findOrderStatuses(quotes: FarmerOffer[] | undefined): OrderStatus[] {
   const open = findOpenQuote(quotes);
-  const statuses = findActiveDeals(quotes).filter(isDeal).map(dealStatus);
+  const statuses = findActiveDeals(quotes).filter(isDeal).map(dealOrderStatus);
   if (open) statuses.push(quoteStatus(open));
   return statuses.sort((a, b) => PRIORITY[a.stage] - PRIORITY[b.stage]);
 }
