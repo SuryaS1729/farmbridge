@@ -312,6 +312,111 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/deals/{dealId}/bank-details": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Switch which saved bank account an open deal is paid into
+         * @description Allowed until the buying team records the first payment.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    dealId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        bankDetailId: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description The deal's account was changed. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            bankDetailId: string;
+                        };
+                    };
+                };
+                /** @description Invalid deal or bank account ID. */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not signed in. */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Phone number not verified, or role not allowed. */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Deal or bank account not found. */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The deal is closed or a payment has already been recorded. */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The request could not be completed. */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/offers": {
         parameters: {
             query?: never;
@@ -323,7 +428,7 @@ export interface paths {
         put?: never;
         /**
          * Submit a cocoa quote at or above today's base price
-         * @description Give exactly one of pickupAddressId or newPickupAddress. A new address is also saved for next time. The quote expires at the end of the business day.
+         * @description Give exactly one of pickupAddressId or newPickupAddress, and exactly one of bankDetailId or newBankDetails. A new address or bank account is also saved for next time. The quote expires at the end of the business day.
          */
         post: {
             parameters: {
@@ -341,6 +446,17 @@ export interface paths {
                             label: string;
                             address: string;
                         };
+                        /** Format: uuid */
+                        bankDetailId?: string;
+                        newBankDetails?: {
+                            label: string;
+                            accountHolderName: string;
+                            accountNumber: string;
+                            ifsc: string;
+                            bankName?: string | null;
+                            branchName?: string | null;
+                            upiId?: string | null;
+                        };
                         offeredPricePerKg: string;
                         moisturePercent: number;
                         beanCountPer100g: number;
@@ -354,6 +470,17 @@ export interface paths {
                         newPickupAddress?: {
                             label: string;
                             address: string;
+                        };
+                        /** Format: uuid */
+                        bankDetailId?: string;
+                        newBankDetails?: {
+                            label: string;
+                            accountHolderName: string;
+                            accountNumber: string;
+                            ifsc: string;
+                            bankName?: string | null;
+                            branchName?: string | null;
+                            upiId?: string | null;
                         };
                         offeredPricePerKg: string;
                         moisturePercent: number;
@@ -404,7 +531,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description No price published today, an active quote already exists, the saved address is gone, or the address limit is reached. */
+                /** @description No price published today, an active quote already exists, the saved address or bank account is gone, or a saved-items limit is reached. */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -424,6 +551,15 @@ export interface paths {
                 };
                 /** @description The request could not be completed. */
                 500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description A new bank account was sent but bank details can't be saved right now. */
+                503: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -470,6 +606,17 @@ export interface paths {
                             label: string;
                             address: string;
                         };
+                        /** Format: uuid */
+                        bankDetailId?: string;
+                        newBankDetails?: {
+                            label: string;
+                            accountHolderName: string;
+                            accountNumber: string;
+                            ifsc: string;
+                            bankName?: string | null;
+                            branchName?: string | null;
+                            upiId?: string | null;
+                        };
                         offeredPricePerKg: string;
                         moisturePercent: number;
                         beanCountPer100g: number;
@@ -483,6 +630,17 @@ export interface paths {
                         newPickupAddress?: {
                             label: string;
                             address: string;
+                        };
+                        /** Format: uuid */
+                        bankDetailId?: string;
+                        newBankDetails?: {
+                            label: string;
+                            accountHolderName: string;
+                            accountNumber: string;
+                            ifsc: string;
+                            bankName?: string | null;
+                            branchName?: string | null;
+                            upiId?: string | null;
                         };
                         offeredPricePerKg: string;
                         moisturePercent: number;
@@ -542,7 +700,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description The quote has already been decided, no price is published today, the saved address is gone, or the address limit is reached. */
+                /** @description The quote has already been decided, no price is published today, the saved address or bank account is gone, or a saved-items limit is reached. */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -571,6 +729,15 @@ export interface paths {
                 };
                 /** @description The request could not be completed. */
                 500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description A new bank account was sent but bank details can't be saved right now. */
+                503: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -1130,7 +1297,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The farmer's bank details, masked */
+        /**
+         * The farmer's saved bank accounts, masked
+         * @description Default first, then oldest first. Removed accounts are left out.
+         */
         get: {
             parameters: {
                 query?: never;
@@ -1140,14 +1310,14 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description The masked details, or null if none are saved. */
+                /** @description Saved accounts. */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content: {
                         "application/json": {
-                            bankDetails: components["schemas"]["MaskedBankDetails"] | null;
+                            accounts: components["schemas"]["MaskedBankAccount"][];
                         };
                     };
                 };
@@ -1182,8 +1352,8 @@ export interface paths {
         };
         put?: never;
         /**
-         * Save or replace the farmer's bank details
-         * @description The account number is stored encrypted. Spaces and dashes in it are removed.
+         * Save a new bank account
+         * @description The account number is stored encrypted; spaces and dashes in it are removed. The first account becomes the default. Up to 5 accounts.
          */
         post: {
             parameters: {
@@ -1195,24 +1365,26 @@ export interface paths {
             requestBody: {
                 content: {
                     "application/json": {
+                        label: string;
                         accountHolderName: string;
                         accountNumber: string;
                         ifsc: string;
                         bankName?: string | null;
                         branchName?: string | null;
                         upiId?: string | null;
+                        isDefault?: boolean;
                     };
                 };
             };
             responses: {
-                /** @description The saved details, masked. */
-                200: {
+                /** @description The saved account, masked. */
+                201: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content: {
                         "application/json": {
-                            bankDetails: components["schemas"]["MaskedBankDetails"];
+                            account: components["schemas"]["MaskedBankAccount"];
                         };
                     };
                 };
@@ -1236,6 +1408,391 @@ export interface paths {
                 };
                 /** @description Phone number not verified, or role not allowed. */
                 403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The farmer already has the maximum number of accounts. */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The request could not be completed. */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Bank details are not available right now. */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/farmer/bank-details/{bankDetailId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a saved bank account
+         * @description Refused while an open quote or an open deal is set to be paid into it. Removing the default makes the newest remaining account the default.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    bankDetailId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The account was removed. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            removed: boolean;
+                        };
+                    };
+                };
+                /** @description Invalid bank account ID. */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not signed in. */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Phone number not verified, or role not allowed. */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Bank account not found. */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description An open quote or deal is set to be paid into this account. */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The request could not be completed. */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        /** Replace a saved bank account's details */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    bankDetailId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        label: string;
+                        accountHolderName: string;
+                        accountNumber: string;
+                        ifsc: string;
+                        bankName?: string | null;
+                        branchName?: string | null;
+                        upiId?: string | null;
+                    };
+                };
+            };
+            responses: {
+                /** @description The updated account, masked. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            account: components["schemas"]["MaskedBankAccount"];
+                        };
+                    };
+                };
+                /** @description Invalid bank details. */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not signed in. */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Phone number not verified, or role not allowed. */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Bank account not found. */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The request could not be completed. */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Bank details are not available right now. */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
+    "/api/farmer/bank-details/{bankDetailId}/default": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Make a saved bank account the default
+         * @description The default is chosen first on a new quote.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    bankDetailId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The account is now the default. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            isDefault: boolean;
+                        };
+                    };
+                };
+                /** @description Invalid bank account ID. */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not signed in. */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Phone number not verified, or role not allowed. */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Bank account not found. */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The request could not be completed. */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/farmer/bank-details/{bankDetailId}/reveal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Show the full number of a saved bank account
+         * @description Only for the farmer's own active accounts. Each reveal is recorded.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    bankDetailId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The full account number. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            accountNumber: string;
+                        };
+                    };
+                };
+                /** @description Invalid bank account ID. */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not signed in. */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Phone number not verified, or role not allowed. */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Bank account not found. */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -1646,6 +2203,8 @@ export interface components {
             paymentStatus: components["schemas"]["PaymentStatus"];
             /** @description Newest first. */
             payments: components["schemas"]["FarmerPayment"][];
+            /** @description Where the money goes: the deal's account once accepted, otherwise the quote's. */
+            bankAccount: components["schemas"]["BankAccountSummary"] | null;
         };
         /** @enum {string} */
         OfferStatus: "pending" | "invalid_needs_revision" | "accepted" | "rejected" | "withdrawn" | "expired";
@@ -1672,6 +2231,15 @@ export interface components {
         };
         /** @enum {string} */
         PaymentMethod: "upi" | "bank_transfer";
+        BankAccountSummary: {
+            /** Format: uuid */
+            id: string;
+            label: string;
+            accountNumberLast4: string;
+            upiId: string | null;
+            /** @description The farmer has since removed it from their saved accounts. */
+            removed: boolean;
+        };
         Offer: {
             /** Format: uuid */
             id: string;
@@ -1693,6 +2261,11 @@ export interface components {
              */
             readyOn: string;
             pickupLocation: string | null;
+            /**
+             * Format: uuid
+             * @description The account the farmer chose to be paid into.
+             */
+            bankDetailId: string | null;
             status: components["schemas"]["OfferStatus"];
             rejectionReason: string | null;
             /**
@@ -1746,8 +2319,12 @@ export interface components {
              */
             createdAt: string;
         };
-        /** @description Bank details without the full account number, which is never sent back. */
-        MaskedBankDetails: {
+        /** @description A saved bank account without the full account number, which is never sent back. */
+        MaskedBankAccount: {
+            /** Format: uuid */
+            id: string;
+            label: string;
+            isDefault: boolean;
             accountHolderName: string;
             accountNumberLast4: string;
             ifsc: string;

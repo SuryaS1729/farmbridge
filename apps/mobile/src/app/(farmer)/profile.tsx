@@ -12,7 +12,8 @@ import { ThemedView } from "@/components/themed-view";
 import { Space } from "@/constants/theme";
 import { useRefreshOnFocus } from "@/hooks/use-refresh-on-focus";
 import { useTheme } from "@/hooks/use-theme";
-import { addressesQuery, bankDetailsQuery, profileQuery, queryKeys } from "@/lib/queries";
+import { bankAccountLine } from "@/lib/farmbridge-api";
+import { addressesQuery, bankAccountsQuery, profileQuery, queryKeys } from "@/lib/queries";
 import { authClient } from "@/lib/auth-client";
 import { posthog } from "@/lib/posthog";
 
@@ -32,10 +33,11 @@ export default function ProfileScreen() {
   // Both are shared with other screens, so this page usually opens already filled in.
   const profileResult = useQuery(profileQuery);
   const addressResult = useQuery(addressesQuery);
-  useRefreshOnFocus(queryKeys.profile, queryKeys.addresses, queryKeys.bankDetails);
+  useRefreshOnFocus(queryKeys.profile, queryKeys.addresses, queryKeys.bankAccounts);
   const name = profileResult.data?.profile?.aadhaarName?.trim();
   const addressCount = addressResult.data?.addresses.length;
-  const bankDetails = useQuery(bankDetailsQuery).data?.bankDetails;
+  const bankAccounts = useQuery(bankAccountsQuery).data?.accounts;
+  const defaultAccount = bankAccounts?.find((account) => account.isDefault) ?? bankAccounts?.[0];
 
   const [confirmingSignOut, setConfirmingSignOut] = useState(false);
 
@@ -115,9 +117,11 @@ export default function ProfileScreen() {
             icon="rupee"
             title="Payment methods"
             subtitle={
-              bankDetails
-                ? `Bank account ending ${bankDetails.accountNumberLast4}`
-                : "Add the bank account we pay you in"
+              !bankAccounts || !defaultAccount
+                ? "Add the bank account we pay you in"
+                : bankAccounts.length === 1
+                  ? bankAccountLine(defaultAccount)
+                  : `${bankAccounts.length} accounts · default ${bankAccountLine(defaultAccount)}`
             }
             href="/payment-methods"
           />

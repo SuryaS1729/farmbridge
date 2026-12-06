@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, View, type HostInstance } from "react-native";
+import { Fragment, useRef, useState } from "react";
+import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
 import { router } from "expo-router";
 import {
   KeyboardAwareScrollView,
@@ -8,70 +8,139 @@ import {
 } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { DetailRow } from "@/components/detail-row";
+import { AccountNumber } from "@/components/account-number";
+import {
+  BankAccountFields,
+  bankAccountToValues,
+  emptyBankAccount,
+  toBankAccountInput,
+  useIfscBranch,
+  validateBankAccount,
+  type BankAccountField,
+  type BankAccountValues,
+} from "@/components/bank-account-fields";
 import { FormError, hasErrors, useScrollToField, type FieldErrors } from "@/components/form-errors";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { FORM_KEYBOARD_BOTTOM_OFFSET, FormKeyboardToolbar } from "@/components/ui/form-keyboard-toolbar";
-import { InputField } from "@/components/ui/input-field";
+import { Icon } from "@/components/ui/icon";
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
 import { Space } from "@/constants/theme";
 import { useRefreshOnFocus } from "@/hooks/use-refresh-on-focus";
+import { useTheme } from "@/hooks/use-theme";
 import {
-  lookupIfsc,
-  saveBankDetails,
-  type BankDetails,
+  createBankAccount,
+  MAX_BANK_ACCOUNTS,
+  removeBankAccount,
+  setDefaultBankAccount,
+  updateBankAccount,
+  type BankAccount,
 } from "@/lib/farmbridge-api";
-import { actionErrorMessage, bankDetailsQuery, loadState, queryKeys } from "@/lib/queries";
+import { actionErrorMessage, bankAccountsQuery, loadState, queryKeys } from "@/lib/queries";
 
-// IFSC is 4 letters, a zero, then 6 letters or digits. UPI IDs look like name@bank.
-// Both match the API's checks.
-const IFSC_PATTERN = /^[A-Z]{4}0[A-Z0-9]{6}$/;
-const UPI_PATTERN = /^[a-zA-Z0-9._-]{2,256}@[a-zA-Z][a-zA-Z0-9.]{1,63}$/;
-
-type FormValues = {
-  accountHolderName: string;
-  accountNumber: string;
-  confirmAccountNumber: string;
-  ifsc: string;
-  upiId: string;
-};
-type FormField = keyof FormValues;
-
-function validate(values: FormValues): FieldErrors<FormField> {
-  return {
-    accountHolderName:
-      values.accountHolderName.trim().length < 2
-        ? "Enter the name exactly as it appears on the bank account."
-        : undefined,
-    accountNumber: !/^\d{9,18}$/.test(values.accountNumber)
-      ? "Account numbers have 9 to 18 digits."
-      : undefined,
-    confirmAccountNumber:
-      values.confirmAccountNumber !== values.accountNumber
-        ? "The two account numbers don't match."
-        : undefined,
-    ifsc: !IFSC_PATTERN.test(values.ifsc)
-      ? "Enter the 11-character IFSC, like SBIN0001234."
-      : undefined,
-    upiId:
-      values.upiId.trim() && !UPI_PATTERN.test(values.upiId.trim())
-        ? "Enter a UPI ID like 9876543210@ybl, or leave it empty."
-        : undefined,
-  };
-}
+/** Which account form is open: a new one, an existing one, or none. */
+type Editing = { id: "new" | string; value: BankAccountValues; saved: BankAccount | null } | null;
 
 export default function PaymentMethodsScreen() {
   const insets = useSafeAreaInsets();
+  const theme = useTheme();
+  const queryClient = useQueryClient();
   const scrollRef = useRef<KeyboardAwareScrollViewRef>(null);
   const { fieldRef, scrollToFirst } = useScrollToField(scrollRef);
+  const [editing, setEditing] = useState<Editing>(null);
+  // A failed save, default or removal; field problems are shown under each field instead.
+  const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors<BankAccountField>>({});
 
-  const bankResult = useQuery(bankDetailsQuery);
-  useRefreshOnFocus(queryKeys.bankDetails);
-  const { loading, error: loadError } = loadState(bankResult);
-  const saved = bankResult.data?.bankDetails ?? null;
-  const [editing, setEditing] = useState(false);
+  // Shared with Profile and the quote form: a change here shows up everywhere.
+  const accountsResult = useQuery(bankAccountsQuery);
+  useRefreshOnFocus(queryKeys.bankAccounts);
+  const accounts = accountsResult.data?.accounts ?? [];
+  const { loading, error: loadError } = loadState(accountsResult);
+
+  // The bank and branch for the IFSC being typed in the open form.
+  const branch = useIfscBranch(editing?.value.ifsc ?? "", editing?.saved);
+
+  // One mutation for every action (add, edit, make default, remove): they all change the
+  // same list, and only one runs at a time. `id` drives which row shows "Saving…".
+  const accountMutation = useMutation({
+    mutationFn: ({ action }: { id: string; action: () => Promise<unknown> }) => action(),
+    // Pending until the list has refetched, so the busy state never clears onto an old list.
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.bankAccounts }),
+  });
+  const busyId = accountMutation.isPending ? accountMutation.variables.id : null;
+  const locked = busyId !== null || editing !== null;
+
+  async function run(id: string, action: () => Promise<unknown>) {
+    setError(null);
+    try {
+      await accountMutation.mutateAsync({ id, action });
+      return true;
+    } catch (err) {
+      setError(actionErrorMessage(err, "Something went wrong. Try again."));
+      return false;
+    }
+  }
+
+  function startEditing(next: Editing) {
+    setError(null);
+    setFieldErrors({});
+    setEditing(next);
+  }
+
+  async function saveEditing() {
+    if (!editing) return;
+    const problems = validateBankAccount(editing.value);
+    setFieldErrors(problems);
+    if (hasErrors(problems)) {
+      scrollToFirst(problems);
+      return;
+    }
+    const input = toBankAccountInput(editing.value, branch);
+    const ok = await run(editing.id, () =>
+      editing.id === "new" ? createBankAccount(input) : updateBankAccount(editing.id, input),
+    );
+    if (ok) setEditing(null);
+  }
+
+  // Kept after the dialog closes, so the title doesn't change while it animates away.
+  const [removeTarget, setRemoveTarget] = useState<BankAccount | null>(null);
+  const [confirmingRemove, setConfirmingRemove] = useState(false);
+
+  const accountForm = editing ? (
+    <View style={styles.formBox}>
+      <BankAccountFields
+        value={editing.value}
+        onChange={(value, changed) => {
+          setEditing({ ...editing, value });
+          setFieldErrors((current) => ({ ...current, [changed]: undefined }));
+        }}
+        errors={fieldErrors}
+        ifscHint={branch.hint}
+        savedLast4={editing.saved?.accountNumberLast4}
+        disabled={busyId !== null}
+        fieldRef={fieldRef}
+      />
+      <FormError message={error} />
+      <View style={styles.formActions}>
+        <Button
+          label="Cancel"
+          variant="outline"
+          style={styles.flex}
+          disabled={busyId !== null}
+          onPress={() => startEditing(null)}
+        />
+        <Button
+          label="Save account"
+          style={styles.flex}
+          loading={busyId === editing.id}
+          onPress={() => void saveEditing()}
+        />
+      </View>
+    </View>
+  ) : null;
 
   return (
     <ThemedView style={styles.screen}>
@@ -82,264 +151,182 @@ export default function PaymentMethodsScreen() {
         bottomOffset={FORM_KEYBOARD_BOTTOM_OFFSET}
         contentContainerStyle={[
           styles.content,
-          {
-            paddingTop: insets.top + Space.four,
-            paddingBottom: insets.bottom + Space.seven,
-          },
+          { paddingTop: insets.top + Space.four, paddingBottom: insets.bottom + Space.seven },
         ]}
         keyboardShouldPersistTaps="handled"
       >
         <View style={styles.topline}>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => router.back()}
-            style={styles.backButton}
-          >
+          <Pressable accessibilityRole="button" onPress={() => router.back()} style={styles.backButton}>
             <ThemedText type="smallBold">← Profile</ThemedText>
           </Pressable>
           <ThemedText type="label" themeColor="textSecondary">
-            PAYOUTS
+            {accounts.length} / {MAX_BANK_ACCOUNTS}
           </ThemedText>
         </View>
 
         <View style={styles.intro}>
           <ThemedText type="title">Payment methods</ThemedText>
           <ThemedText themeColor="textSecondary">
-            {saved && !editing
-              ? "We send your money here once your cocoa is collected and checked."
-              : "Where should we send your money? We pay you here once your cocoa is collected and checked."}
+            Choose one of these when you send a quote. We pay you there once your cocoa is collected and checked.
           </ThemedText>
         </View>
 
         {loading ? (
           <ActivityIndicator />
         ) : loadError ? (
-          <Card style={styles.form}>
+          <Card style={styles.formBox}>
             <ThemedText themeColor="textSecondary">{loadError}</ThemedText>
-            <Button
-              label="Try again"
-              variant="outline"
-              onPress={() => void bankResult.refetch()}
-            />
+            <Button label="Try again" variant="outline" onPress={() => void accountsResult.refetch()} />
           </Card>
-        ) : saved && !editing ? (
-          <SavedDetails saved={saved} onEdit={() => setEditing(true)} />
         ) : (
-          <BankForm
-            saved={saved}
-            fieldRef={fieldRef}
-            scrollToFirst={scrollToFirst}
-            onDone={() => setEditing(false)}
-          />
+          <View style={styles.section}>
+            <ThemedText type="label" themeColor="textSecondary">
+              SAVED BANK ACCOUNTS
+            </ThemedText>
+
+            {accounts.length === 0 && editing?.id !== "new" ? (
+              <Card>
+                <ThemedText themeColor="textSecondary">
+                  No bank accounts yet. Add one here, or add it on your next quote and we&apos;ll save it.
+                </ThemedText>
+              </Card>
+            ) : null}
+
+            {accounts.length > 0 ? (
+              <Card style={styles.list}>
+                {accounts.map((account, index) => (
+                  <Fragment key={account.id}>
+                    {index > 0 ? <View style={[styles.divider, { backgroundColor: theme.border }]} /> : null}
+                    {editing?.id === account.id ? (
+                      <View style={styles.rowPadding}>{accountForm}</View>
+                    ) : (
+                      <View style={[styles.accountRow, styles.rowPadding]}>
+                        <View style={styles.rowIcon}>
+                          <Icon name="rupee" size={22} color={theme.text} />
+                        </View>
+                        <View style={styles.rowBody}>
+                          <View style={styles.rowTitle}>
+                            <ThemedText type="smallBold">{account.label}</ThemedText>
+                            {account.isDefault ? (
+                              <ThemedText type="label" themeColor="textSecondary">
+                                DEFAULT
+                              </ThemedText>
+                            ) : null}
+                          </View>
+                          <ThemedText type="small" themeColor="textSecondary">
+                            {account.accountHolderName}
+                          </ThemedText>
+                          <AccountNumber bankDetailId={account.id} last4={account.accountNumberLast4} />
+                          <ThemedText type="small" themeColor="textSecondary">
+                            {[account.bankName, account.ifsc].filter(Boolean).join(" · ")}
+                          </ThemedText>
+                          {account.upiId ? (
+                            <ThemedText type="small" themeColor="textSecondary">
+                              UPI {account.upiId}
+                            </ThemedText>
+                          ) : null}
+                          <View style={styles.actions}>
+                            <TextAction
+                              label="EDIT"
+                              disabled={locked}
+                              onPress={() =>
+                                startEditing({ id: account.id, value: bankAccountToValues(account), saved: account })
+                              }
+                            />
+                            {!account.isDefault ? (
+                              <TextAction
+                                label={busyId === account.id ? "SAVING…" : "MAKE DEFAULT"}
+                                disabled={locked}
+                                onPress={() => void run(account.id, () => setDefaultBankAccount(account.id))}
+                              />
+                            ) : null}
+                            <TextAction
+                              label="REMOVE"
+                              disabled={locked}
+                              onPress={() => {
+                                setRemoveTarget(account);
+                                setConfirmingRemove(true);
+                              }}
+                            />
+                          </View>
+                        </View>
+                      </View>
+                    )}
+                  </Fragment>
+                ))}
+              </Card>
+            ) : null}
+
+            {editing?.id === "new" ? (
+              <Card>{accountForm}</Card>
+            ) : accounts.length < MAX_BANK_ACCOUNTS ? (
+              <Button
+                label="+ Add bank account"
+                variant="outline"
+                disabled={locked}
+                onPress={() =>
+                  startEditing({ id: "new", value: emptyBankAccount(accounts.length === 0), saved: null })
+                }
+              />
+            ) : null}
+
+            {/* While a form is open its own errors show above its buttons. */}
+            {editing ? null : <FormError message={error} />}
+          </View>
         )}
       </KeyboardAwareScrollView>
       <FormKeyboardToolbar />
+      <ConfirmDialog
+        visible={confirmingRemove}
+        title={`Remove "${removeTarget?.label ?? ""}"?`}
+        message="Deals already paid into it keep a record of where the money went."
+        cancelLabel="Cancel"
+        confirmLabel="Remove"
+        destructive
+        onClose={() => setConfirmingRemove(false)}
+        onConfirm={() => {
+          if (removeTarget) void run(removeTarget.id, () => removeBankAccount(removeTarget.id));
+        }}
+      />
     </ThemedView>
   );
 }
 
-function SavedDetails({ saved, onEdit }: { saved: BankDetails; onEdit: () => void }) {
+function TextAction({ label, onPress, disabled }: { label: string; onPress: () => void; disabled?: boolean }) {
+  const theme = useTheme();
   return (
-    <>
-      <Card style={styles.form}>
-        <View style={styles.summaryHead}>
-          <ThemedText type="label" themeColor="textSecondary">
-            BANK ACCOUNT
-          </ThemedText>
-          <ThemedText type="subtitle">{saved.accountHolderName}</ThemedText>
-        </View>
-        <View>
-          <DetailRow label="Account" value={`XXXX ${saved.accountNumberLast4}`} />
-          {saved.bankName ? <DetailRow label="Bank" value={saved.bankName} /> : null}
-          {saved.branchName ? <DetailRow label="Branch" value={saved.branchName} /> : null}
-          <DetailRow label="IFSC" value={saved.ifsc} />
-          <DetailRow label="UPI ID" value={saved.upiId ?? "Not added"} />
-        </View>
-      </Card>
-      <ThemedText type="small" themeColor="textSecondary">
-        Only the buying team can see your full account number, and only when they pay you.
+    <Pressable
+      accessibilityRole="button"
+      onPress={onPress}
+      disabled={disabled}
+      hitSlop={6}
+      style={[styles.textAction, disabled && styles.disabled]}
+    >
+      <ThemedText type="smallBold" style={{ color: theme.accent }}>
+        {label}
       </ThemedText>
-      <Button label="Edit details" variant="outline" onPress={onEdit} />
-    </>
-  );
-}
-
-function BankForm({
-  saved,
-  fieldRef,
-  scrollToFirst,
-  onDone,
-}: {
-  saved: BankDetails | null;
-  fieldRef: (key: string) => (node: HostInstance | null) => void;
-  scrollToFirst: (errors: Record<string, string | undefined>) => void;
-  onDone: () => void;
-}) {
-  const queryClient = useQueryClient();
-  // The saved account number is never sent back to the phone, so it is always typed again.
-  const [values, setValues] = useState<FormValues>({
-    accountHolderName: saved?.accountHolderName ?? "",
-    accountNumber: "",
-    confirmAccountNumber: "",
-    ifsc: saved?.ifsc ?? "",
-    upiId: saved?.upiId ?? "",
-  });
-  const [errors, setErrors] = useState<FieldErrors<FormField>>({});
-  const [saveError, setSaveError] = useState<string | null>(null);
-
-  function change(field: FormField, value: string) {
-    setValues((current) => ({ ...current, [field]: value }));
-    setErrors((current) => ({ ...current, [field]: undefined }));
-  }
-
-  // Fill in the bank and branch once a complete IFSC is typed. A failed lookup
-  // never blocks saving: the directory can miss new branches.
-  const ifscComplete = IFSC_PATTERN.test(values.ifsc);
-  const branch = useQuery({
-    queryKey: ["ifsc", values.ifsc],
-    queryFn: () => lookupIfsc(values.ifsc),
-    enabled: ifscComplete,
-    staleTime: Infinity,
-    retry: 1,
-  });
-  const keepSavedBranch = saved?.ifsc === values.ifsc && !branch.data;
-  const bankName = branch.data?.bank ?? (keepSavedBranch ? saved.bankName : null);
-  const branchName = branch.data?.branch ?? (keepSavedBranch ? saved.branchName : null);
-
-  let ifscHint = "11 characters, printed on your passbook or cheque.";
-  if (ifscComplete) {
-    if (branch.isFetching) ifscHint = "Finding your branch…";
-    else if (bankName && branchName) ifscHint = `${bankName}, ${branchName}`;
-    else if (branch.data === null) ifscHint = "We couldn't find this IFSC. Check it on your passbook.";
-  }
-
-  const mutation = useMutation({
-    mutationFn: saveBankDetails,
-    onSuccess: (data) => queryClient.setQueryData(queryKeys.bankDetails, data),
-  });
-
-  async function save() {
-    const problems = validate(values);
-    setErrors(problems);
-    setSaveError(null);
-    if (hasErrors(problems)) {
-      scrollToFirst(problems);
-      return;
-    }
-    try {
-      await mutation.mutateAsync({
-        accountHolderName: values.accountHolderName.trim(),
-        accountNumber: values.accountNumber,
-        ifsc: values.ifsc,
-        bankName,
-        branchName,
-        upiId: values.upiId.trim() || null,
-      });
-      onDone();
-    } catch (err) {
-      setSaveError(actionErrorMessage(err, "Your bank details could not be saved. Try again."));
-    }
-  }
-
-  const busy = mutation.isPending;
-
-  return (
-    <>
-      <Card style={styles.form}>
-        <InputField
-          label="ACCOUNT HOLDER NAME"
-          value={values.accountHolderName}
-          onChangeText={(text) => change("accountHolderName", text)}
-          placeholder="As printed on your passbook"
-          error={errors.accountHolderName}
-          fieldRef={fieldRef("accountHolderName")}
-          inputProps={{ autoCapitalize: "words", editable: !busy }}
-        />
-        <InputField
-          label="ACCOUNT NUMBER"
-          value={values.accountNumber}
-          onChangeText={(text) => change("accountNumber", text.replace(/\D/g, ""))}
-          placeholder="000123456789"
-          keyboardType="number-pad"
-          hint={saved ? `Type the full number. Your saved account ends in ${saved.accountNumberLast4}.` : undefined}
-          error={errors.accountNumber}
-          fieldRef={fieldRef("accountNumber")}
-          inputProps={{ maxLength: 18, secureTextEntry: true, editable: !busy }}
-        />
-        {/* Shown in plain digits so it can be checked against the passbook. */}
-        <InputField
-          label="TYPE ACCOUNT NUMBER AGAIN"
-          value={values.confirmAccountNumber}
-          onChangeText={(text) => change("confirmAccountNumber", text.replace(/\D/g, ""))}
-          placeholder="Same number again"
-          keyboardType="number-pad"
-          error={errors.confirmAccountNumber}
-          fieldRef={fieldRef("confirmAccountNumber")}
-          inputProps={{ maxLength: 18, editable: !busy }}
-        />
-        <InputField
-          label="IFSC"
-          value={values.ifsc}
-          onChangeText={(text) => change("ifsc", text.toUpperCase().replace(/[^A-Z0-9]/g, ""))}
-          placeholder="SBIN0001234"
-          hint={ifscHint}
-          error={errors.ifsc}
-          fieldRef={fieldRef("ifsc")}
-          inputProps={{ autoCapitalize: "characters", autoCorrect: false, maxLength: 11, editable: !busy }}
-        />
-        <InputField
-          label="UPI ID (OPTIONAL)"
-          value={values.upiId}
-          onChangeText={(text) => change("upiId", text)}
-          placeholder="9876543210@ybl"
-          keyboardType="email-address"
-          hint="Find it in PhonePe, Google Pay or Paytm under your profile."
-          error={errors.upiId}
-          fieldRef={fieldRef("upiId")}
-          returnKeyType="done"
-          inputProps={{ autoCapitalize: "none", autoCorrect: false, editable: !busy }}
-        />
-      </Card>
-
-      <FormError message={saveError} />
-
-      <View style={styles.actions}>
-        {saved ? (
-          <Button
-            label="Cancel"
-            variant="outline"
-            style={styles.flex}
-            disabled={busy}
-            onPress={onDone}
-          />
-        ) : null}
-        <Button
-          label="Save details"
-          style={styles.flex}
-          loading={busy}
-          onPress={() => void save()}
-        />
-      </View>
-    </>
+    </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
-  content: {
-    flexGrow: 1,
-    gap: Space.six,
-    paddingHorizontal: Space.page,
-  },
-  topline: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
+  content: { flexGrow: 1, gap: Space.six, paddingHorizontal: Space.page },
+  topline: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   backButton: { paddingVertical: Space.two, paddingRight: Space.four },
   intro: { gap: Space.two },
-  form: { gap: Space.four },
-  summaryHead: { gap: Space.one },
-  actions: { flexDirection: "row", gap: Space.three },
+  section: { gap: Space.three },
+  list: { padding: 0 },
+  divider: { height: StyleSheet.hairlineWidth },
+  rowPadding: { padding: Space.four },
+  accountRow: { flexDirection: "row", gap: Space.three },
+  rowIcon: { paddingTop: 1 },
+  rowBody: { flex: 1, gap: Space.half },
+  rowTitle: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: Space.two },
+  actions: { flexDirection: "row", flexWrap: "wrap", gap: Space.four, marginTop: Space.two },
+  textAction: { paddingVertical: Space.half },
+  disabled: { opacity: 0.4 },
+  formBox: { gap: Space.four },
+  formActions: { flexDirection: "row", gap: Space.three },
   flex: { flex: 1 },
 });

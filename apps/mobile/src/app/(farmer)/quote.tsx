@@ -18,7 +18,16 @@ import {
   trimAddress,
   validateAddress,
 } from "@/components/address-fields";
-import { AddressPicker, NEW_ADDRESS } from "@/components/address-picker";
+import { AddressPicker, BankAccountPicker, NEW_ADDRESS, NEW_BANK_ACCOUNT } from "@/components/address-picker";
+import {
+  BankAccountFields,
+  emptyBankAccount,
+  toBankAccountInput,
+  useIfscBranch,
+  validateBankAccount,
+  type BankAccountField,
+  type BankAccountValues,
+} from "@/components/bank-account-fields";
 import { DatePicker } from "@/components/date-field";
 import {
   FieldError,
@@ -49,6 +58,8 @@ import {
   reviseQuote,
   submitQuote,
   todayInIndia,
+  bankAccountLine,
+  MAX_BANK_ACCOUNTS,
   type AddressInput,
   type FarmerOffer,
   type QuoteInput,
@@ -57,6 +68,7 @@ import { posthog, posthogLogger } from "@/lib/posthog";
 import {
   actionErrorMessage,
   addressesQuery,
+  bankAccountsQuery,
   loadState,
   queryKeys,
   quotesQuery,
@@ -82,18 +94,37 @@ const emptyFields: QuoteFields = {
 
 type QuantityUnit = "kg" | "quintal";
 
-/** The form's fields in on-screen order, plus the pickup address parts. */
-type QuoteErrorKey = keyof QuoteFields | "pickupAddress" | "addressLabel" | "addressText";
+/** A new bank account's fields, prefixed so they never clash with the quote's own. */
+type BankErrorKey = `bank_${BankAccountField}`;
+const BANK_ERROR_KEYS: readonly BankErrorKey[] = [
+  "bank_label",
+  "bank_accountHolderName",
+  "bank_accountNumber",
+  "bank_confirmAccountNumber",
+  "bank_ifsc",
+  "bank_upiId",
+];
 
-/** The three question steps, then the review. */
-type Step = 0 | 1 | 2 | 3;
-const REVIEW = 3;
-const STEP_TITLES = ["Your cocoa.", "Bean quality.", "Pickup."] as const;
+/** The form's fields in on-screen order, plus the pickup address and bank account parts. */
+type QuoteErrorKey =
+  | keyof QuoteFields
+  | "pickupAddress"
+  | "addressLabel"
+  | "addressText"
+  | "bankAccount"
+  | BankErrorKey;
+
+/** The four question steps, then the review. */
+type Step = 0 | 1 | 2 | 3 | 4;
+const REVIEW = 4;
+const LAST_QUESTION_STEP = 3;
+const STEP_TITLES = ["Your cocoa.", "Bean quality.", "Pickup.", "Payment."] as const;
 /** Which fields each question step asks for, so Next checks only those. */
 const STEP_FIELDS: readonly (readonly QuoteErrorKey[])[] = [
   ["quantity", "offeredPricePerKg"],
   ["moisturePercent", "beanCountPer100g"],
   ["readyOn", "pickupAddress", "addressLabel", "addressText"],
+  ["bankAccount", ...BANK_ERROR_KEYS],
 ];
 
 // Same kg | quintal switch as the price card on Home.
@@ -254,7 +285,7 @@ export default function QuoteScreen() {
   const [step, setStep] = useState<Step>(0);
   // Set when the farmer taps Change on the review, so the step returns there when done.
   const [returnToReview, setReturnToReview] = useState(false);
-  // A revise jumps to one step or the review instead of walking through all three, so its
+  // A revise jumps to one step or the review instead of walking through every step, so its
   // steps go straight to the review and Back leaves.
   const [revising, setRevising] = useState(false);
   const [submitted, setSubmitted] = useState(false);
@@ -267,6 +298,9 @@ export default function QuoteScreen() {
   const { fieldRef, scrollToFirst } = useScrollToField(scrollRef);
   const [selectedAddressId, setSelectedAddressId] = useState<string | null>(null);
   const [newAddress, setNewAddress] = useState<AddressInput>(emptyAddress);
+  const [selectedBankId, setSelectedBankId] = useState<string | null>(null);
+  const [newBank, setNewBank] = useState<BankAccountValues>(() => emptyBankAccount(true));
+  const branch = useIfscBranch(newBank.ifsc);
   // "Another day" opens the phone's date picker straight away.
   const [datePickerOpen, setDatePickerOpen] = useState(false);
 
@@ -322,6 +356,7 @@ export default function QuoteScreen() {
       // My Quotes and Home must show the new or changed quote; a typed-in address is saved to the farmer's list too.
       void queryClient.invalidateQueries({ queryKey: queryKeys.quotes });
       if (input.newPickupAddress) void queryClient.invalidateQueries({ queryKey: queryKeys.addresses });
+      if (input.newBankDetails) void queryClient.invalidateQueries({ queryKey: queryKeys.bankAccounts });
     },
     onError: () => {
       // The usual server rejections are "price not published yet" and "offer below today's
@@ -391,6 +426,41 @@ export default function QuoteScreen() {
     setSelectedAddressId(preferred ? preferred.id : NEW_ADDRESS);
   }
 
+  const bankQuery = useQuery(bankAccountsQuery);
+  const bankAccounts = bankQuery.data?.accounts ?? [];
+  const { loading: bankLoading, error: bankError } = loadState(
+    bankQuery,
+    "Could not load your saved bank accounts.",
+  );
+
+  // Pre-select an account once, like the address: a revise keeps its quote's account, a new
+  // offer reuses the last quote's when still saved, otherwise the default.
+  if (
+    selectedBankId === null &&
+    bankQuery.data &&
+    !quotesResult.isPending &&
+    (!revisingId || revisingQuote)
+  ) {
+    const saved = bankQuery.data.accounts;
+    const previousId = revisingQuote?.bankAccount?.id ?? lastQuote?.bankAccount?.id ?? null;
+    const preferred =
+      saved.find((account) => account.id === previousId) ?? saved.find((account) => account.isDefault) ?? saved[0];
+    setSelectedBankId(preferred ? preferred.id : NEW_BANK_ACCOUNT);
+    // A farmer's first account gets a ready-made name; a further one is named by them.
+    if (saved.length > 0) setNewBank(emptyBankAccount(false));
+  }
+
+  const usingNewBank = selectedBankId === NEW_BANK_ACCOUNT;
+  const selectedBank = bankAccounts.find((account) => account.id === selectedBankId) ?? null;
+  const bankSummary = usingNewBank
+    ? `${newBank.label.trim()} · XXXX ${newBank.accountNumber.slice(-4)}`
+    : selectedBank
+      ? bankAccountLine(selectedBank)
+      : "";
+  const bankFieldErrors = Object.fromEntries(
+    BANK_ERROR_KEYS.map((key) => [key.slice("bank_".length), fieldErrors[key]]),
+  ) as FieldErrors<BankAccountField>;
+
   const usingNewAddress = selectedAddressId === NEW_ADDRESS;
   const selectedAddress = addresses.find((a) => a.id === selectedAddressId) ?? null;
   const pickupSummary = usingNewAddress
@@ -411,6 +481,15 @@ export default function QuoteScreen() {
         ? [filled(newAddress.label), filled(newAddress.address)]
         : [selectedAddress !== null]),
     ],
+    usingNewBank
+      ? [
+          filled(newBank.label),
+          filled(newBank.accountHolderName),
+          filled(newBank.accountNumber),
+          filled(newBank.confirmAccountNumber),
+          filled(newBank.ifsc),
+        ]
+      : [selectedBank !== null],
   ];
   const currentInputs = stepInputs[step] ?? [];
   const stepFraction = currentInputs.length
@@ -533,6 +612,14 @@ export default function QuoteScreen() {
     } else if (!selectedAddress) {
       errors.pickupAddress = "Choose where the driver should collect your cocoa.";
     }
+    if (usingNewBank) {
+      const bankErrors = validateBankAccount(newBank);
+      for (const key of BANK_ERROR_KEYS) {
+        errors[key] = bankErrors[key.slice("bank_".length) as BankAccountField];
+      }
+    } else if (!selectedBank) {
+      errors.bankAccount = "Choose the bank account we should pay you in.";
+    }
     return errors;
   }
 
@@ -572,7 +659,7 @@ export default function QuoteScreen() {
       scrollToFirst(problems);
       return;
     }
-    if (returnToReview || revising || step === 2) {
+    if (returnToReview || revising || step === LAST_QUESTION_STEP) {
       openReview();
       return;
     }
@@ -583,6 +670,7 @@ export default function QuoteScreen() {
     setError(null);
     // A revise opens on the review, so its details (like a ready date now past) are checked here.
     if (!checkAll()) return;
+    const newBankDetails = usingNewBank ? toBankAccountInput(newBank, branch) : null;
     const input: QuoteInput = {
       offeredPricePerKg: fields.offeredPricePerKg,
       quantity: fields.quantity,
@@ -593,6 +681,7 @@ export default function QuoteScreen() {
       ...(usingNewAddress
         ? { newPickupAddress: trimAddress(newAddress) }
         : { pickupAddressId: selectedAddress!.id }),
+      ...(newBankDetails ? { newBankDetails } : { bankDetailId: selectedBank!.id }),
     };
 
     try {
@@ -604,6 +693,7 @@ export default function QuoteScreen() {
         moisture_percent: input.moisturePercent,
         bean_count_per_100g: input.beanCountPer100g,
         pickup_address: usingNewAddress ? "new" : "saved",
+        bank_account: usingNewBank ? "new" : "saved",
       });
       posthogLogger.info(revisingId ? "quote revision completed" : "quote submission completed", {
         operation: revisingId ? "quote_revision" : "quote_submission",
@@ -669,7 +759,7 @@ export default function QuoteScreen() {
 
         {submitted ? null : <View style={styles.header}>
           {inForm && step !== REVIEW && !revising ? (
-            <StepProgress step={step} total={3} fraction={stepFraction} />
+            <StepProgress step={step} total={STEP_TITLES.length} fraction={stepFraction} />
           ) : (
             <ThemedText type="label" themeColor="textSecondary">
               {revisingId ? "SELL COCOA · CHANGE QUOTE" : "SELL COCOA"}
@@ -924,6 +1014,60 @@ export default function QuoteScreen() {
                   )}
                 </View>
               </Card>
+            ) : step === 3 ? (
+              <Card style={styles.formCard}>
+                <View ref={fieldRef("bankAccount")} style={styles.field}>
+                  <ThemedText type="label" themeColor="textSecondary">
+                    WHERE SHOULD WE PAY YOU?
+                  </ThemedText>
+                  {bankLoading ? (
+                    <ActivityIndicator />
+                  ) : bankError ? (
+                    <>
+                      <ThemedText type="small" themeColor="textSecondary">{bankError}</ThemedText>
+                      <Button label="Retry" variant="outline" onPress={() => void bankQuery.refetch()} />
+                    </>
+                  ) : (
+                    <>
+                      {bankAccounts.length > 0 ? (
+                        <BankAccountPicker
+                          accounts={bankAccounts}
+                          selectedId={selectedBankId}
+                          onSelect={(id) => {
+                            setSelectedBankId(id);
+                            setDirty(true);
+                            setFieldErrors((current) => {
+                              const next = { ...current, bankAccount: undefined };
+                              for (const key of BANK_ERROR_KEYS) next[key] = undefined;
+                              return next;
+                            });
+                          }}
+                          allowNew={bankAccounts.length < MAX_BANK_ACCOUNTS}
+                        />
+                      ) : (
+                        <ThemedText type="small" themeColor="textSecondary">
+                          Add the bank account we should send your money to once your cocoa is collected and
+                          checked. We&apos;ll save it for next time.
+                        </ThemedText>
+                      )}
+                      <FieldError message={fieldErrors.bankAccount} />
+                      {usingNewBank ? (
+                        <BankAccountFields
+                          value={newBank}
+                          onChange={(value, changed) => {
+                            setNewBank(value);
+                            setDirty(true);
+                            setFieldErrors((current) => ({ ...current, [`bank_${changed}`]: undefined }));
+                          }}
+                          errors={bankFieldErrors}
+                          ifscHint={branch.hint}
+                          fieldRef={(key) => fieldRef(`bank_${key}`)}
+                        />
+                      ) : null}
+                    </>
+                  )}
+                </View>
+              </Card>
             ) : (
               <Card style={styles.formCard}>
                 <View style={[styles.totalBox, { backgroundColor: theme.accentSoft }]}>
@@ -967,6 +1111,14 @@ export default function QuoteScreen() {
                     </ThemedText>
                   ) : null}
                 </ReviewSection>
+                <ReviewSection title="PAYMENT" onChange={() => showStep(3, true)}>
+                  <ReviewRow label="Paid into" value={bankSummary} />
+                  {usingNewBank ? (
+                    <ThemedText type="small" themeColor="textSecondary">
+                      We&apos;ll save this account for next time.
+                    </ThemedText>
+                  ) : null}
+                </ReviewSection>
                 <FormError message={error} />
                 <Button
                   label={revisingId ? "Save changes" : "Submit quote"}
@@ -992,10 +1144,15 @@ export default function QuoteScreen() {
                 />
               ) : null}
               <Button
-                label={returnToReview ? "Back to review" : revising || step === 2 ? "Review  →" : "Next  →"}
+                label={
+                  returnToReview ? "Back to review" : revising || step === LAST_QUESTION_STEP ? "Review  →" : "Next  →"
+                }
                 style={styles.nextAction}
                 onPress={continueFromStep}
-                disabled={step === 2 && (addressesLoading || Boolean(addressesError))}
+                disabled={
+                  (step === 2 && (addressesLoading || Boolean(addressesError))) ||
+                  (step === 3 && (bankLoading || Boolean(bankError)))
+                }
               />
             </View>
           </View>

@@ -6,6 +6,7 @@ import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { DealStagePill } from "@/components/deal-card";
+import { DealBankAccount } from "@/components/deal-bank-account";
 import { DealPayments } from "@/components/deal-payments";
 import { DealPickupAddress } from "@/components/deal-pickup-address";
 import { DealTimeline } from "@/components/deal-timeline";
@@ -50,6 +51,8 @@ function DealStatus({ deal }: { deal: FarmerDeal }) {
       {needsAddress ? [address, progress] : [progress, address]}
 
       <DealPayments deal={deal} />
+
+      {deal.dealStatus === "cancelled" ? null : <DealBankAccount deal={deal} />}
 
       <Card style={styles.terms}>
         {total ? (
@@ -102,7 +105,7 @@ export default function DealScreen() {
   const [refreshing, setRefreshing] = useState(false);
 
   const quotesResult = useQuery(quotesQuery);
-  useRefreshOnFocus(queryKeys.quotes, queryKeys.addresses);
+  useRefreshOnFocus(queryKeys.quotes, queryKeys.addresses, queryKeys.bankAccounts);
   const { loading, error } = loadState(quotesResult, "Could not load this deal.");
   const deal = (quotesResult.data?.offers ?? []).filter(isDeal).find((item) => item.dealId === dealId);
 

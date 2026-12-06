@@ -82,13 +82,18 @@ export function todayInIndia(now = new Date()) {
 export type TodayPriceResponse = Schemas["TodayPrice"];
 
 /**
- * A new or revised quote. The spec can't say "exactly one pickup address" (the API
- * checks that in code), so that rule is added here on top of the generated body.
+ * A new or revised quote. The spec can't say "exactly one pickup address" or "exactly one
+ * bank account" (the API checks those in code), so the rules are added here on top of the
+ * generated body.
  */
 export type QuoteInput = RequestBody<"/api/offers", "post"> &
   (
     | { pickupAddressId: string; newPickupAddress?: never }
     | { newPickupAddress: AddressInput; pickupAddressId?: never }
+  ) &
+  (
+    | { bankDetailId: string; newBankDetails?: never }
+    | { newBankDetails: BankAccountInput; bankDetailId?: never }
   );
 
 export type SubmittedOffer = Schemas["Offer"];
@@ -252,22 +257,67 @@ export function deleteAddress(id: string) {
   });
 }
 
-/** Where the buying team sends the farmer's money. The full account number is never sent back. */
-export type BankDetails = Schemas["MaskedBankDetails"];
+/** A saved account the buying team can pay into. The full account number is never sent back. */
+export type BankAccount = Schemas["MaskedBankAccount"];
 
-export type BankDetailsInput = RequestBody<"/api/farmer/bank-details", "post">;
+/** A bank account's details as typed, including the full number. */
+export type BankAccountInput = RequestBody<"/api/farmer/bank-details/{bankDetailId}", "patch">;
 
-export function getBankDetails() {
+/** At most this many saved accounts; the API enforces it. */
+export const MAX_BANK_ACCOUNTS = 5;
+
+export function getBankAccounts() {
   return request<Success<"/api/farmer/bank-details", "get">>("/api/farmer/bank-details", {
     method: "GET",
   });
 }
 
-export function saveBankDetails(input: BankDetailsInput) {
+export function createBankAccount(input: RequestBody<"/api/farmer/bank-details", "post">) {
   return request<Success<"/api/farmer/bank-details", "post">>("/api/farmer/bank-details", {
     method: "POST",
     body: input,
   });
+}
+
+export function updateBankAccount(id: string, input: BankAccountInput) {
+  return request<Success<"/api/farmer/bank-details/{bankDetailId}", "patch">>(`/api/farmer/bank-details/${id}`, {
+    method: "PATCH",
+    body: input,
+  });
+}
+
+export function setDefaultBankAccount(id: string) {
+  return request<Success<"/api/farmer/bank-details/{bankDetailId}/default", "post">>(
+    `/api/farmer/bank-details/${id}/default`,
+    { method: "POST" },
+  );
+}
+
+export function removeBankAccount(id: string) {
+  return request<Success<"/api/farmer/bank-details/{bankDetailId}", "delete">>(`/api/farmer/bank-details/${id}`, {
+    method: "DELETE",
+  });
+}
+
+/** The full number of one of the farmer's own accounts, to check it. Each call is recorded. */
+export function revealBankAccount(id: string) {
+  return request<Success<"/api/farmer/bank-details/{bankDetailId}/reveal", "post">>(
+    `/api/farmer/bank-details/${id}/reveal`,
+    { method: "POST" },
+  );
+}
+
+/** Switches which saved account an open deal is paid into; refused once a payment is recorded. */
+export function saveDealBankAccount(dealId: string, bankDetailId: string) {
+  return request<Success<"/api/deals/{dealId}/bank-details", "post">>(`/api/deals/${dealId}/bank-details`, {
+    method: "POST",
+    body: { bankDetailId },
+  });
+}
+
+/** "SBI savings · XXXX 1234", for a one-line mention of an account. */
+export function bankAccountLine(account: { label: string; accountNumberLast4: string }) {
+  return `${account.label} · XXXX ${account.accountNumberLast4}`;
 }
 
 export type IfscBranch = { bank: string; branch: string; city: string | null };

@@ -75,7 +75,7 @@ export function DealPayments({ deal }: { deal: FarmerDeal }) {
 
       <ThemedText type="small" themeColor="textSecondary">
         {outstanding
-          ? "Payments go to the bank account in Profile → Payment methods. The reference helps your bank trace a payment."
+          ? "Payments go to the account under Paid into. The reference helps your bank trace a payment."
           : "This deal is fully paid."}
       </ThemedText>
     </Card>
