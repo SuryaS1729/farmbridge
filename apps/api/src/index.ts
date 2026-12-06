@@ -4,6 +4,7 @@ import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
 import { createDb } from "./db/client";
 import { createAuth } from "./auth";
+import { registerAuthDocs, sessionSecurity } from "./openapi/auth-docs";
 import adminRoutes from "./routes/admin";
 import bankDetailRoutes from "./routes/bank-details";
 import farmerRoutes from "./routes/farmer";
@@ -44,6 +45,8 @@ app.route("/", bankDetailRoutes);
 
 app.get("/", (c) => c.text("Hello Sahithi!"));
 
+registerAuthDocs(app);
+
 // The API contract, for generating clients. Local only, so production doesn't list its routes.
 app.get("/doc", (c) => {
   const { hostname } = new URL(c.req.url);
@@ -55,6 +58,8 @@ app.get("/doc", (c) => {
     app.getOpenAPI31Document({
       openapi: "3.1.0",
       info: { title: "FarmBridge API", version: "0.1.0" },
+      // Every route needs a signed-in session unless it says otherwise.
+      security: sessionSecurity,
     }),
   );
 });
