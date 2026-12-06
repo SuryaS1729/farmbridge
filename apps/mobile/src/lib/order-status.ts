@@ -1,4 +1,4 @@
-import { isDeal, type FarmerDeal } from "@/lib/deals";
+import { dealTotal, isDeal, type FarmerDeal } from "@/lib/deals";
 import {
   dealStage,
   findActiveDeals,
@@ -64,6 +64,8 @@ export type OrderStatus = {
   headline: string;
   /** Quantity and price, in one line. */
   terms: string | null;
+  /** A deal's worth at the agreed price: estimated until the cocoa is weighed. Null for a quote or a cancelled deal. */
+  total: { label: string; value: string } | null;
   message: string;
   /** Set for a deal: tapping the card opens its status screen. */
   dealId: string | null;
@@ -89,6 +91,7 @@ function quoteStatus(quote: FarmerOffer): OrderStatus {
     eyebrow: "YOUR QUOTE",
     headline: revise ? "Raise your price" : "Reviewing your quote",
     terms: terms(quote.quantityQuintals, quote.quantityKg, quote.offeredPricePerKg),
+    total: null,
     message: revise
       ? "Today's price went above your offer. Revise it so the buying team can accept. It expires at the end of today."
       : "The buying team is looking at it now. You can change it until they decide. It expires at the end of today.",
@@ -108,6 +111,7 @@ export function dealOrderStatus(deal: FarmerDeal): OrderStatus {
     key: `deal-${deal.dealId}`,
     eyebrow: "YOUR DEAL",
     terms: terms(deal.dealQuantityQuintals, deal.dealQuantityKg, deal.dealOfferedPricePerKg),
+    total: dealTotal(deal),
     dealId: deal.dealId,
     action: null,
   };

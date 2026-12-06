@@ -99,6 +99,11 @@ export function OrderStatusCard({
               {status.terms}
             </ThemedText>
           ) : null}
+          {status.total ? (
+            <ThemedText type="smallBold">
+              {status.total.label}: {status.total.value}
+            </ThemedText>
+          ) : null}
         </View>
         {status.dealId ? <Icon name="chevronRight" color={theme.textSecondary} /> : null}
       </View>
