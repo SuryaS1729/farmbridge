@@ -59,3 +59,38 @@ export function formatExpiry(expiresAt: string, now: number) {
 export function formatTimeForIndia(value: number) {
   return new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }).format(value)
 }
+
+/** Rupees with Indian digit grouping; paise only when there are any, e.g. ₹1,27,750 or ₹30,314.87. */
+export function formatRupees(value: string) {
+  const [whole, fraction = ''] = value.split('.')
+  const grouped = new Intl.NumberFormat('en-IN').format(BigInt(whole))
+  const paise = fraction.padEnd(2, '0').slice(0, 2)
+  return `₹${grouped}${paise === '00' ? '' : `.${paise}`}`
+}
+
+/**
+ * What a weight is worth at a price per kg, as a rupee string with two decimals: the same
+ * exact sum the API makes (kg to three decimals × price to two, rounded half up to the paisa).
+ * Null when either value isn't a plain decimal.
+ */
+export function payableFor(weightKg: string, pricePerKg: string) {
+  const kg = /^(\d+)(?:\.(\d{1,3}))?$/.exec(weightKg)
+  const price = /^(\d+)(?:\.(\d{1,2})\d*)?$/.exec(pricePerKg)
+  if (!kg || !price) return null
+  const milliKg = BigInt(kg[1]) * 1000n + BigInt((kg[2] ?? '').padEnd(3, '0'))
+  const pricePaise = BigInt(price[1]) * 100n + BigInt((price[2] ?? '').padEnd(2, '0'))
+  const paise = (milliKg * pricePaise + 500n) / 1000n
+  return `${paise / 100n}.${(paise % 100n).toString().padStart(2, '0')}`
+}
+
+/** A weight typed in quintals or kg, as kg with up to three decimals; null if it isn't a valid entry. */
+export function weightToKg(value: string, unit: 'quintal' | 'kg') {
+  const pattern = unit === 'kg' ? /^(\d{1,9})(?:\.(\d{1,3}))?$/ : /^(\d{1,7})(?:\.(\d{1,2}))?$/
+  const match = pattern.exec(value.trim())
+  if (!match) return null
+  const milliKg =
+    unit === 'kg'
+      ? BigInt(match[1]) * 1000n + BigInt((match[2] ?? '').padEnd(3, '0'))
+      : (BigInt(match[1]) * 100n + BigInt((match[2] ?? '').padEnd(2, '0'))) * 1000n
+  return `${milliKg / 1000n}.${(milliKg % 1000n).toString().padStart(3, '0')}`
+}

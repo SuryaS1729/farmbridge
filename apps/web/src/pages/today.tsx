@@ -132,6 +132,20 @@ export function TodayPage() {
       hint: 'Accepted without a pickup date',
       link: { to: '/deals', search: { stage: 'to_schedule' } },
     })
+    yourTasks.push(
+      {
+        count: deals.to_inspect,
+        label: plural(deals.to_inspect, 'Collection to inspect', 'Collections to inspect'),
+        hint: 'Record the accepted weight',
+        link: { to: '/deals', search: { stage: 'to_inspect' } },
+      },
+      {
+        count: deals.awaiting_payment,
+        label: plural(deals.awaiting_payment, 'Farmer to pay', 'Farmers to pay'),
+        hint: 'Send the money, then record it',
+        link: { to: '/deals', search: { stage: 'awaiting_payment' } },
+      },
+    )
     farmerTasks.push({
       count: deals.needs_location,
       label: plural(deals.needs_location, 'Deal without a pickup location', 'Deals without a pickup location'),
@@ -177,7 +191,7 @@ export function TodayPage() {
         <Card>
           <CardContent className="flex items-center gap-3">
             <CheckCircleIcon weight="fill" className="size-6 shrink-0 text-primary" aria-hidden />
-            <p>No quotes to review, and no pickups to schedule or collect today.</p>
+            <p>No quotes to review, no pickups to schedule or collect today, and no farmers waiting to be paid.</p>
           </CardContent>
         </Card>
       ) : !loadError ? (

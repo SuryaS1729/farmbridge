@@ -4,11 +4,45 @@ import type { FarmerDetails } from '@/components/farmer-cell'
 import { apiRequest } from '@/lib/api'
 import { queryKeys } from '@/lib/queries'
 
-/** The stages an admin works through. The API decides which one a deal is in. */
-export const dealStages = ['needs_location', 'to_schedule', 'awaiting_collection', 'collected'] as const
+/** The stages an admin works through before collection. The API decides which one a deal is in. */
+type PickupStage = 'needs_location' | 'to_schedule' | 'awaiting_collection'
 
-export type DealStage = (typeof dealStages)[number]
-export type DealTab = DealStage | 'all'
+/** Every tab on the Deals page, in working order: pickup, then inspection and payment. */
+export const dealTabs = [
+  'needs_location',
+  'to_schedule',
+  'awaiting_collection',
+  'to_inspect',
+  'awaiting_payment',
+  'completed',
+  'all',
+] as const
+
+export type DealTab = (typeof dealTabs)[number]
+/** Where a deal is, one step finer than the API's `stage` once the cocoa is collected. */
+export type WorkStage = Exclude<DealTab, 'all'> | 'closed'
+
+export type PaymentMethod = 'upi' | 'bank_transfer'
+
+export type DealPayment = {
+  id: string
+  amount: string
+  paidOn: string
+  method: PaymentMethod
+  reference: string | null
+  note: string | null
+  recordedAt: string
+  voidedAt: string | null
+  voidReason: string | null
+}
+
+export type PaymentSummary = {
+  /** Null until inspection. */
+  payableAmount: string | null
+  paidAmount: string
+  outstandingAmount: string | null
+  paymentStatus: 'not_inspected' | 'unpaid' | 'part_paid' | 'paid'
+}
 
 export type AdminDeal = FarmerDetails & {
   id: string
@@ -19,13 +53,26 @@ export type AdminDeal = FarmerDetails & {
   readyOn: string
   status: 'open' | 'completed' | 'cancelled'
   /** `closed` covers deals that ended without a collection, such as cancelled ones. */
-  stage: DealStage | 'closed'
+  stage: PickupStage | 'collected' | 'closed'
   acceptedAt: string
   pickupLocation: string | null
   pickupScheduledOn: string | null
   collectedOn: string | null
   collectedWeightKg: string | null
   collectedWeightQuintals: string | null
+  acceptedWeightKg: string | null
+  acceptedWeightQuintals: string | null
+  inspectionNotes: string | null
+  inspectedAt: string | null
+  /** Newest first, voided ones included. */
+  payments: DealPayment[]
+} & PaymentSummary
+
+/** After collection: inspect, then pay until the deal completes itself. */
+export function workStage(deal: AdminDeal): WorkStage {
+  if (deal.stage !== 'collected') return deal.stage
+  if (deal.status === 'completed') return 'completed'
+  return deal.acceptedWeightKg ? 'awaiting_payment' : 'to_inspect'
 }
 
 type DealList = {
@@ -33,7 +80,7 @@ type DealList = {
   /** Every deal matching the stage and search, including any beyond `limit`. */
   total: number
   /** All deals per stage, ignoring the search. */
-  counts: Record<DealTab, number>
+  counts: Record<DealTab | 'collected', number>
   /** Uncollected pickups scheduled for before today, and for today. */
   pickupsDue: { overdue: number; today: number }
   /** Today in India, as an ISO date. */
@@ -50,8 +97,9 @@ export type DealsSearch = {
 /** Keeps only known values, so a mistyped link falls back to the default view. */
 export function validateDealsSearch(raw: Record<string, unknown>): DealsSearch {
   const search: DealsSearch = {}
-  const stages = ['needs_location', 'to_schedule', 'collected', 'all'] as const
-  const stage = stages.find((item) => item === raw.stage)
+  const stage = dealTabs.find(
+    (item): item is Exclude<DealTab, 'awaiting_collection'> => item !== 'awaiting_collection' && item === raw.stage,
+  )
   if (stage) search.stage = stage
   // The router parses a bare number in the URL as a number.
   const q = typeof raw.q === 'string' || typeof raw.q === 'number' ? String(raw.q).trim() : ''

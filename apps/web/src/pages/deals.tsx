@@ -3,9 +3,10 @@ import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
 import { useNavigate, useSearch } from '@tanstack/react-router'
 import { useState } from 'react'
 
-import { BankDetailsPanel } from '@/components/bank-details-panel'
 import { DatePicker } from '@/components/date-picker'
+import { DealPaymentDialog } from '@/components/deal-payment-dialog'
 import { FarmerCell, farmerLabel } from '@/components/farmer-cell'
+import { InspectionDialog } from '@/components/inspection-dialog'
 import { RefreshStatus } from '@/components/refresh-status'
 import { SearchBox } from '@/components/search-box'
 import { Badge } from '@/components/ui/badge'
@@ -37,8 +38,16 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { apiRequest, getErrorMessage } from '@/lib/api'
-import { dealListQueryOptions, dealStages, type AdminDeal, type DealsSearch, type DealTab } from '@/lib/deals'
-import { formatDateForIndia, formatSubmittedAt, indianDateToIso } from '@/lib/format'
+import {
+  dealListQueryOptions,
+  dealTabs,
+  workStage,
+  type AdminDeal,
+  type DealsSearch,
+  type DealTab,
+  type WorkStage,
+} from '@/lib/deals'
+import { formatDateForIndia, formatRupees, formatSubmittedAt, indianDateToIso } from '@/lib/format'
 import { invalidateQueries, queryKeys } from '@/lib/queries'
 import { toastSuccess } from '@/lib/toast'
 
@@ -48,22 +57,53 @@ type CollectionForm = {
   quantityUnit: 'quintal' | 'kg'
 }
 
-const stageLabels: Record<AdminDeal['stage'] | 'all', string> = {
+const stageLabels: Record<WorkStage | 'all', string> = {
   needs_location: 'Waiting for location',
   to_schedule: 'To schedule',
   awaiting_collection: 'Awaiting collection',
-  collected: 'Collected',
+  to_inspect: 'To inspect',
+  awaiting_payment: 'To pay',
+  completed: 'Completed',
   closed: 'Closed',
   all: 'All',
 }
 
-const tabs: readonly DealTab[] = [...dealStages, 'all']
+const tabs = dealTabs
+/** Tabs past collection, which show the collected and accepted weight. */
+const afterCollection: readonly DealTab[] = ['to_inspect', 'awaiting_payment', 'completed', 'all']
+/** Tabs that show what is owed and paid. */
+const withPayments: readonly DealTab[] = ['awaiting_payment', 'completed', 'all']
+
+/** Owed and paid for an inspected deal; a dash before inspection. */
+function PaymentCell({ deal }: { deal: AdminDeal }) {
+  if (!deal.payableAmount) return <span className="text-muted-foreground">—</span>
+  if (deal.paymentStatus === 'paid') {
+    return (
+      <>
+        {formatRupees(deal.payableAmount)}
+        <span className="block text-xs font-medium text-primary">Paid in full</span>
+      </>
+    )
+  }
+  return (
+    <>
+      <span className="font-medium">{formatRupees(deal.outstandingAmount ?? deal.payableAmount)}</span> to pay
+      <span className="block text-xs text-muted-foreground">
+        {deal.paymentStatus === 'part_paid'
+          ? `${formatRupees(deal.paidAmount)} of ${formatRupees(deal.payableAmount)} paid`
+          : `of ${formatRupees(deal.payableAmount)}, nothing paid yet`}
+      </span>
+    </>
+  )
+}
 
 const emptyMessages: Record<DealTab, string> = {
   needs_location: 'Every open deal has a pickup location.',
   to_schedule: 'No pickups to schedule.',
   awaiting_collection: 'No pickups are waiting to be collected.',
-  collected: 'Nothing has been collected yet.',
+  to_inspect: 'No collections are waiting for inspection.',
+  awaiting_payment: 'No farmers are waiting to be paid.',
+  completed: 'No deals have been fully paid yet.',
   all: 'No deals have been created yet.',
 }
 
@@ -96,11 +136,12 @@ type DealActionsProps = {
   deal: AdminDeal
   onSchedule: (deal: AdminDeal) => void
   onCollect: (deal: AdminDeal) => void
-  onBankDetails: (deal: AdminDeal) => void
+  onInspect: (deal: AdminDeal) => void
+  onPay: (deal: AdminDeal) => void
 }
 
 /** One main button for the deal's next step; the less common action sits in the menu. */
-function DealActions({ deal, onSchedule, onCollect, onBankDetails }: DealActionsProps) {
+function DealActions({ deal, onSchedule, onCollect, onInspect, onPay }: DealActionsProps) {
   if (deal.stage === 'needs_location') {
     // A link, not a button: the farmer adds the location in the app, so the next step is to ask them.
     return deal.farmerPhoneNumber ? (
@@ -110,15 +151,22 @@ function DealActions({ deal, onSchedule, onCollect, onBankDetails }: DealActions
       </a>
     ) : null
   }
-  if (deal.stage === 'collected') {
-    // After collection the next step is paying the farmer, from your own bank or UPI app.
+  const stage = workStage(deal)
+  if (stage === 'to_inspect' || stage === 'awaiting_payment' || stage === 'completed') {
+    const paid = deal.paymentStatus === 'part_paid' || deal.paymentStatus === 'paid'
     return (
       <div className="flex items-center justify-end gap-1">
-        <Button size="sm" variant="outline" onClick={() => onBankDetails(deal)}>
-          <BankIcon aria-hidden />
-          Bank details
-        </Button>
-        {deal.status === 'open' ? (
+        {stage === 'to_inspect' ? (
+          <Button size="sm" onClick={() => onInspect(deal)}>Inspect</Button>
+        ) : stage === 'awaiting_payment' ? (
+          <Button size="sm" onClick={() => onPay(deal)}>
+            <BankIcon aria-hidden />
+            Pay farmer
+          </Button>
+        ) : (
+          <Button size="sm" variant="outline" onClick={() => onPay(deal)}>Payments</Button>
+        )}
+        {stage !== 'completed' ? (
           <DropdownMenu>
             <DropdownMenuTrigger
               render={<Button variant="ghost" size="icon-sm" aria-label={`More actions for ${farmerLabel(deal)}`} />}
@@ -126,7 +174,14 @@ function DealActions({ deal, onSchedule, onCollect, onBankDetails }: DealActions
               <DotsThreeIcon weight="bold" aria-hidden />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-auto">
-              <DropdownMenuItem onClick={() => onCollect(deal)}>Edit collection</DropdownMenuItem>
+              {stage === 'to_inspect' ? (
+                <DropdownMenuItem onClick={() => onCollect(deal)}>Edit collection</DropdownMenuItem>
+              ) : (
+                // The amount owed can't change once money has gone out against it.
+                <DropdownMenuItem disabled={paid} onClick={() => onInspect(deal)}>
+                  {paid ? 'Edit inspection (void payments first)' : 'Edit inspection'}
+                </DropdownMenuItem>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         ) : null}
@@ -167,7 +222,8 @@ export function DealsPage() {
   const [collectionDeal, setCollectionDeal] = useState<AdminDeal | null>(null)
   const [collectionForm, setCollectionForm] = useState<CollectionForm>({ collectedOn: '', quantity: '', quantityUnit: 'quintal' })
   const [dealError, setDealError] = useState<string | null>(null)
-  const [bankDeal, setBankDeal] = useState<AdminDeal | null>(null)
+  const [inspectDeal, setInspectDeal] = useState<AdminDeal | null>(null)
+  const [payDeal, setPayDeal] = useState<AdminDeal | null>(null)
 
   const dealsQuery = useQuery({
     ...dealListQueryOptions(search),
@@ -272,7 +328,7 @@ export function DealsPage() {
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div className="grid gap-1">
           <h1 className="font-heading text-2xl">Deals</h1>
-          <p className="text-sm text-muted-foreground">Record collections and manage pickups for accepted quotes.</p>
+          <p className="text-sm text-muted-foreground">Schedule pickups, record collections and inspections, and pay farmers.</p>
         </div>
         <RefreshStatus
           label="Refresh deals"
@@ -347,7 +403,8 @@ export function DealsPage() {
                     <TableHead>Agreed terms</TableHead>
                     <TableHead>Pickup location</TableHead>
                     <TableHead>Pickup date</TableHead>
-                    {tab === 'collected' || tab === 'all' ? <TableHead>Collected</TableHead> : null}
+                    {afterCollection.includes(tab) ? <TableHead>Collected</TableHead> : null}
+                    {withPayments.includes(tab) ? <TableHead>Payment</TableHead> : null}
                     {tab === 'all' ? <TableHead>Stage</TableHead> : null}
                     <TableHead>
                       <span className="sr-only">Next step</span>
@@ -375,7 +432,7 @@ export function DealsPage() {
                       <TableCell className="tabular-nums">
                         <PickupCell deal={deal} today={list.businessDate} />
                       </TableCell>
-                      {tab === 'collected' || tab === 'all' ? (
+                      {afterCollection.includes(tab) ? (
                         <TableCell className="tabular-nums">
                           {deal.collectedOn && deal.collectedWeightQuintals ? (
                             <>
@@ -383,16 +440,28 @@ export function DealsPage() {
                               <span className="block text-xs text-muted-foreground">
                                 On {formatDateForIndia(deal.collectedOn)}
                               </span>
+                              {deal.acceptedWeightQuintals ? (
+                                <span className="block text-xs text-muted-foreground">
+                                  {deal.acceptedWeightQuintals === deal.collectedWeightQuintals
+                                    ? 'All accepted'
+                                    : `${deal.acceptedWeightQuintals} qtl accepted`}
+                                </span>
+                              ) : null}
                             </>
                           ) : (
                             <span className="text-muted-foreground">—</span>
                           )}
                         </TableCell>
                       ) : null}
+                      {withPayments.includes(tab) ? (
+                        <TableCell className="tabular-nums">
+                          <PaymentCell deal={deal} />
+                        </TableCell>
+                      ) : null}
                       {tab === 'all' ? (
                         <TableCell>
-                          <Badge variant={deal.stage === 'collected' ? 'default' : 'secondary'}>
-                            {stageLabels[deal.stage]}
+                          <Badge variant={workStage(deal) === 'completed' ? 'default' : 'secondary'}>
+                            {stageLabels[workStage(deal)]}
                           </Badge>
                         </TableCell>
                       ) : null}
@@ -401,7 +470,8 @@ export function DealsPage() {
                           deal={deal}
                           onSchedule={openPickupEditor}
                           onCollect={openCollectionEditor}
-                          onBankDetails={setBankDeal}
+                          onInspect={setInspectDeal}
+                          onPay={setPayDeal}
                         />
                       </TableCell>
                     </TableRow>
@@ -543,28 +613,8 @@ export function DealsPage() {
           })()}
         </DialogContent>
       </Dialog>
-      <Dialog open={bankDeal !== null} onOpenChange={(open) => (open ? null : setBankDeal(null))}>
-        <DialogContent className="sm:max-w-md">
-          {bankDeal ? (
-            <>
-              <DialogHeader>
-                <DialogTitle>Pay {farmerLabel(bankDeal)}</DialogTitle>
-                <DialogDescription className="tabular-nums">
-                  {bankDeal.collectedWeightQuintals
-                    ? `Collected ${bankDeal.collectedWeightQuintals} qtl at ₹${bankDeal.offeredPricePerKg} / kg`
-                    : `Agreed ${bankDeal.quantityQuintals} qtl at ₹${bankDeal.offeredPricePerKg} / kg`}
-                  {bankDeal.collectedOn ? ` on ${formatDateForIndia(bankDeal.collectedOn)}` : ''}. Send the
-                  payment from your bank or UPI app.
-                </DialogDescription>
-              </DialogHeader>
-              <BankDetailsPanel farmerUserId={bankDeal.farmerUserId} />
-              <DialogFooter>
-                <DialogClose render={<Button type="button" variant="outline" />}>Close</DialogClose>
-              </DialogFooter>
-            </>
-          ) : null}
-        </DialogContent>
-      </Dialog>
+      <InspectionDialog deal={inspectDeal} onClose={() => setInspectDeal(null)} />
+      <DealPaymentDialog deal={payDeal} today={list?.businessDate ?? ''} onClose={() => setPayDeal(null)} />
     </section>
   )
 }
