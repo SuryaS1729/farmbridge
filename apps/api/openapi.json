@@ -314,6 +314,62 @@
             ],
             "pattern": "^\\d+(?:\\.\\d+)?$",
             "example": "245.5000"
+          },
+          "acceptedWeightKg": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^\\d+(?:\\.\\d+)?$",
+            "example": "245.5000",
+            "description": "How much of the collected cocoa was accepted at inspection."
+          },
+          "acceptedWeightQuintals": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^\\d+(?:\\.\\d+)?$",
+            "example": "245.5000"
+          },
+          "inspectionNotes": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The buying team's notes, only when part of the collected cocoa was not accepted."
+          },
+          "payableAmount": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^\\d+(?:\\.\\d+)?$",
+            "example": "245.5000",
+            "description": "Rupees owed: accepted kg × agreed price. Null until inspection."
+          },
+          "paidAmount": {
+            "type": "string",
+            "pattern": "^\\d+(?:\\.\\d+)?$",
+            "example": "245.5000"
+          },
+          "outstandingAmount": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^\\d+(?:\\.\\d+)?$",
+            "example": "245.5000"
+          },
+          "paymentStatus": {
+            "$ref": "#/components/schemas/PaymentStatus"
+          },
+          "payments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FarmerPayment"
+            },
+            "description": "Newest first."
           }
         },
         "required": [
@@ -342,7 +398,15 @@
           "pickupScheduledOn",
           "collectedOn",
           "collectedWeightKg",
-          "collectedWeightQuintals"
+          "collectedWeightQuintals",
+          "acceptedWeightKg",
+          "acceptedWeightQuintals",
+          "inspectionNotes",
+          "payableAmount",
+          "paidAmount",
+          "outstandingAmount",
+          "paymentStatus",
+          "payments"
         ]
       },
       "OfferStatus": {
@@ -362,6 +426,59 @@
           "open",
           "completed",
           "cancelled"
+        ]
+      },
+      "PaymentStatus": {
+        "type": "string",
+        "enum": [
+          "not_inspected",
+          "unpaid",
+          "part_paid",
+          "paid"
+        ],
+        "description": "not_inspected until the buying team records the accepted weight; then unpaid, part_paid or paid."
+      },
+      "FarmerPayment": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "amount": {
+            "type": "string",
+            "pattern": "^\\d+(?:\\.\\d+)?$",
+            "example": "245.5000"
+          },
+          "paidOn": {
+            "type": "string",
+            "format": "date",
+            "example": "2026-12-06"
+          },
+          "method": {
+            "$ref": "#/components/schemas/PaymentMethod"
+          },
+          "reference": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "UTR or UPI transaction ID."
+          }
+        },
+        "required": [
+          "id",
+          "amount",
+          "paidOn",
+          "method",
+          "reference"
+        ]
+      },
+      "PaymentMethod": {
+        "type": "string",
+        "enum": [
+          "upi",
+          "bank_transfer"
         ]
       },
       "Offer": {

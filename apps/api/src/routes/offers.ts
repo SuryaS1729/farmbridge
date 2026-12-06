@@ -1,8 +1,18 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
-import { and, desc, eq, inArray, lte } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lte } from "drizzle-orm";
 
 import type { createDb } from "../db/client";
-import { commodities, dailyPrices, deals, farmerAddresses, farmerProfile, offerEvents, offers } from "../db/schema";
+import {
+  commodities,
+  dailyPrices,
+  dealPayments,
+  deals,
+  farmerAddresses,
+  farmerProfile,
+  offerEvents,
+  offers,
+} from "../db/schema";
+import { paidTotalsByDeal, paymentSummary } from "../lib/deal-payments";
 import { createFarmerAddress, ensureFarmerProfileId } from "../lib/farmer-addresses";
 import { MAX_ADDRESSES_PER_FARMER } from "../validation/farmer-address";
 import { getBusinessDate } from "../lib/business-date";
@@ -83,6 +93,23 @@ const offerSchema = z
   })
   .openapi("Offer");
 
+const paymentStatusSchema = z
+  .enum(["not_inspected", "unpaid", "part_paid", "paid"])
+  .openapi("PaymentStatus", {
+    description: "not_inspected until the buying team records the accepted weight; then unpaid, part_paid or paid.",
+  });
+
+/** A payment the buying team sent the farmer. Voided payments are left out. */
+const farmerPaymentSchema = z
+  .object({
+    id: z.uuid(),
+    amount: decimalString,
+    paidOn: isoDate,
+    method: z.enum(["upi", "bank_transfer"]).openapi("PaymentMethod"),
+    reference: z.string().nullable().openapi({ description: "UTR or UPI transaction ID." }),
+  })
+  .openapi("FarmerPayment");
+
 /** A quote in the farmer's list, with its deal's details once accepted. */
 const farmerOfferSchema = z
   .object({
@@ -112,6 +139,16 @@ const farmerOfferSchema = z
     collectedOn: isoDate.nullable(),
     collectedWeightKg: decimalString.nullable(),
     collectedWeightQuintals: decimalString.nullable(),
+    acceptedWeightKg: decimalString.nullable().openapi({ description: "How much of the collected cocoa was accepted at inspection." }),
+    acceptedWeightQuintals: decimalString.nullable(),
+    inspectionNotes: z.string().nullable().openapi({
+      description: "The buying team's notes, only when part of the collected cocoa was not accepted.",
+    }),
+    payableAmount: decimalString.nullable().openapi({ description: "Rupees owed: accepted kg × agreed price. Null until inspection." }),
+    paidAmount: decimalString,
+    outstandingAmount: decimalString.nullable(),
+    paymentStatus: paymentStatusSchema,
+    payments: z.array(farmerPaymentSchema).openapi({ description: "Newest first." }),
   })
   .openapi("FarmerOffer");
 
@@ -206,6 +243,8 @@ routes.openapi(listMyOffersRoute, async (c) =>
           pickupScheduledOn: deals.pickupScheduledOn,
           collectedOn: deals.collectedOn,
           collectedWeightKg: deals.collectedWeightKg,
+          acceptedWeightKg: deals.acceptedWeightKg,
+          inspectionNotes: deals.inspectionNotes,
         })
         .from(offers)
         .leftJoin(deals, eq(deals.offerId, offers.id))
@@ -213,9 +252,47 @@ routes.openapi(listMyOffersRoute, async (c) =>
         .orderBy(desc(offers.submittedAt))
         .limit(100);
 
+      const dealIds = rows.flatMap((row) => (row.dealId ? [row.dealId] : []));
+      const [paidTotals, paymentRows] = await Promise.all([
+        paidTotalsByDeal(tx, dealIds),
+        dealIds.length === 0
+          ? Promise.resolve([])
+          : tx
+              .select({
+                id: dealPayments.id,
+                dealId: dealPayments.dealId,
+                amount: dealPayments.amount,
+                paidOn: dealPayments.paidOn,
+                method: dealPayments.method,
+                reference: dealPayments.reference,
+              })
+              .from(dealPayments)
+              .where(and(inArray(dealPayments.dealId, dealIds), isNull(dealPayments.voidedAt)))
+              .orderBy(desc(dealPayments.paidOn), desc(dealPayments.recordedAt)),
+      ]);
+      const paymentsByDeal = new Map<string, Omit<(typeof paymentRows)[number], "dealId">[]>();
+      for (const { dealId, ...payment } of paymentRows) {
+        paymentsByDeal.set(dealId, [...(paymentsByDeal.get(dealId) ?? []), payment]);
+      }
+
       return c.json({
-        offers: rows.map((offer) => ({
+        offers: rows.map(({ inspectionNotes, ...offer }) => ({
           ...offer,
+          ...paymentSummary(
+            { acceptedWeightKg: offer.acceptedWeightKg, offeredPricePerKg: offer.dealOfferedPricePerKg ?? "0" },
+            offer.dealId ? paidTotals.get(offer.dealId) : null,
+          ),
+          payments: offer.dealId ? (paymentsByDeal.get(offer.dealId) ?? []) : [],
+          acceptedWeightQuintals: offer.acceptedWeightKg
+            ? kilogramsToQuintals(offer.acceptedWeightKg)
+            : null,
+          // Notes explain a shortfall; when everything was accepted the farmer doesn't need them.
+          inspectionNotes:
+            offer.acceptedWeightKg &&
+            offer.collectedWeightKg &&
+            Number(offer.acceptedWeightKg) < Number(offer.collectedWeightKg)
+              ? inspectionNotes
+              : null,
           quantityQuintals: kilogramsToQuintals(offer.quantityKg),
           dealQuantityQuintals: offer.dealQuantityKg
             ? kilogramsToQuintals(offer.dealQuantityKg)

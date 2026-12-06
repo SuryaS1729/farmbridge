@@ -31,6 +31,8 @@ export const offerStatus = pgEnum("offer_status", [
   "expired",
 ]);
 export const dealStatus = pgEnum("deal_status", ["open", "completed", "cancelled"]);
+// Payments happen outside the app; the admin records how each one was sent.
+export const paymentMethod = pgEnum("payment_method", ["upi", "bank_transfer"]);
 
 export const user = pgTable("user", {
   id: text("id").primaryKey(),
@@ -418,6 +420,12 @@ export const deals = pgTable(
     collectedWeightKg: numeric("collected_weight_kg", { precision: 12, scale: 3 }),
     collectionRecordedAt: timestamp("collection_recorded_at", { withTimezone: true }),
     collectionRecordedBy: text("collection_recorded_by").references(() => user.id),
+    // Inspection after collection: how much of the collected cocoa the buying team
+    // accepted. The amount owed is this weight times the agreed price per kg.
+    acceptedWeightKg: numeric("accepted_weight_kg", { precision: 12, scale: 3 }),
+    inspectionNotes: text("inspection_notes"),
+    inspectedAt: timestamp("inspected_at", { withTimezone: true }),
+    inspectedBy: text("inspected_by").references(() => user.id),
     status: dealStatus("status").default("open").notNull(),
     acceptedAt: timestamp("accepted_at", { withTimezone: true })
       .defaultNow()
@@ -441,8 +449,67 @@ export const deals = pgTable(
       "deals_collection_fields_together_check",
       sql`(${table.collectedOn} is null) = (${table.collectedWeightKg} is null)`,
     ),
+    check(
+      "deals_accepted_weight_within_collected_check",
+      sql`${table.acceptedWeightKg} is null or (${table.collectedWeightKg} is not null and ${table.acceptedWeightKg} > 0 and ${table.acceptedWeightKg} <= ${table.collectedWeightKg})`,
+    ),
+    check(
+      "deals_inspection_fields_together_check",
+      sql`(${table.acceptedWeightKg} is null) = (${table.inspectedAt} is null)`,
+    ),
+    check(
+      "deals_inspection_notes_length_check",
+      sql`${table.inspectionNotes} is null or length(${table.inspectionNotes}) <= 1000`,
+    ),
     index("deals_farmer_history_idx").on(table.farmerId, table.acceptedAt.desc()),
     index("deals_status_idx").on(table.status, table.acceptedAt.desc()),
+  ],
+);
+
+// Money the admin sent a farmer for a deal, outside the app. A deal can be paid in
+// parts. A wrong entry is voided with a reason, never deleted, so the trail stays whole.
+export const dealPayments = pgTable(
+  "deal_payments",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    dealId: uuid("deal_id")
+      .notNull()
+      .references(() => deals.id),
+    amount: numeric("amount", { precision: 12, scale: 2 }).notNull(),
+    paidOn: date("paid_on").notNull(),
+    method: paymentMethod("method").notNull(),
+    // UTR or UPI transaction ID, so the farmer and admin can trace it with the bank.
+    reference: text("reference"),
+    note: text("note"),
+    recordedBy: text("recorded_by")
+      .notNull()
+      .references(() => user.id),
+    recordedAt: timestamp("recorded_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    voidedAt: timestamp("voided_at", { withTimezone: true }),
+    voidedBy: text("voided_by").references(() => user.id),
+    voidReason: text("void_reason"),
+  },
+  (table) => [
+    check("deal_payments_amount_positive_check", sql`${table.amount} > 0`),
+    check(
+      "deal_payments_reference_length_check",
+      sql`${table.reference} is null or length(trim(${table.reference})) between 1 and 100`,
+    ),
+    check(
+      "deal_payments_note_length_check",
+      sql`${table.note} is null or length(${table.note}) <= 500`,
+    ),
+    check(
+      "deal_payments_void_fields_together_check",
+      sql`(${table.voidedAt} is null) = (${table.voidedBy} is null) and (${table.voidedAt} is null) = (${table.voidReason} is null)`,
+    ),
+    check(
+      "deal_payments_void_reason_nonempty_check",
+      sql`${table.voidReason} is null or length(trim(${table.voidReason})) > 0`,
+    ),
+    index("deal_payments_deal_idx").on(table.dealId, table.paidOn.desc()),
   ],
 );
 

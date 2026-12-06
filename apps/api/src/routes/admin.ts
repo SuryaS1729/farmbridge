@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import {
   dailyPrices,
+  dealPayments,
   deals,
   farmerAddresses,
   farmerProfile,
@@ -12,7 +13,9 @@ import {
   user,
 } from "../db/schema";
 import { getBusinessDate } from "../lib/business-date";
+import { activePaidPaise, fromPaise, paidTotalsByDeal, payablePaise, paymentSummary, toPaise } from "../lib/deal-payments";
 import { withVerifiedActor } from "../lib/with-verified-actor";
+import { recordInspectionSchema, recordPaymentSchema, voidPaymentSchema } from "../validation/payments";
 import { quantityToKilograms, recordCollectionSchema } from "../validation/quotes";
 
 const routes = new Hono<{ Bindings: CloudflareBindings }>();
@@ -554,7 +557,16 @@ routes.get("/api/admin/farmers/:userId", (c) =>
 
 const dealQuerySchema = z.object({
   stage: z
-    .enum(["needs_location", "to_schedule", "awaiting_collection", "collected", "all"])
+    .enum([
+      "needs_location",
+      "to_schedule",
+      "awaiting_collection",
+      "collected",
+      "to_inspect",
+      "awaiting_payment",
+      "completed",
+      "all",
+    ])
     .default("all"),
   q: z.string().trim().max(100).optional(),
 });
@@ -571,6 +583,10 @@ const dealStageConditions = {
     isNotNull(deals.pickupScheduledOn),
   ),
   collected: and(ne(deals.status, "cancelled"), isNotNull(deals.collectedOn)),
+  // After collection: inspect, then pay until the deal completes itself.
+  to_inspect: and(eq(deals.status, "open"), isNotNull(deals.collectedOn), isNull(deals.acceptedWeightKg)),
+  awaiting_payment: and(eq(deals.status, "open"), isNotNull(deals.acceptedWeightKg)),
+  completed: eq(deals.status, "completed"),
   all: undefined,
 };
 
@@ -580,6 +596,9 @@ const dealStageOrder = {
   to_schedule: [asc(deals.readyOn), asc(deals.acceptedAt)],
   awaiting_collection: [asc(deals.pickupScheduledOn), asc(deals.acceptedAt)],
   collected: [desc(deals.collectedOn), desc(deals.acceptedAt)],
+  to_inspect: [asc(deals.collectedOn), asc(deals.acceptedAt)],
+  awaiting_payment: [asc(deals.inspectedAt), asc(deals.acceptedAt)],
+  completed: [desc(deals.updatedAt), desc(deals.acceptedAt)],
   all: [desc(deals.acceptedAt)],
 };
 
@@ -625,6 +644,9 @@ routes.get("/api/admin/deals", async (c) => {
         pickupScheduledOn: deals.pickupScheduledOn,
         collectedOn: deals.collectedOn,
         collectedWeightKg: deals.collectedWeightKg,
+        acceptedWeightKg: deals.acceptedWeightKg,
+        inspectionNotes: deals.inspectionNotes,
+        inspectedAt: deals.inspectedAt,
         status: deals.status,
         acceptedAt: deals.acceptedAt,
         // Every matching deal, counted before the limit applies.
@@ -646,11 +668,42 @@ routes.get("/api/admin/deals", async (c) => {
         to_schedule: countDealsWhere(dealStageConditions.to_schedule),
         awaiting_collection: countDealsWhere(dealStageConditions.awaiting_collection),
         collected: countDealsWhere(dealStageConditions.collected),
+        to_inspect: countDealsWhere(dealStageConditions.to_inspect),
+        awaiting_payment: countDealsWhere(dealStageConditions.awaiting_payment),
+        completed: countDealsWhere(dealStageConditions.completed),
         all: count(),
         pickupsOverdue: countDealsWhere(and(awaitingCollection, lt(deals.pickupScheduledOn, businessDate))),
         pickupsToday: countDealsWhere(and(awaitingCollection, eq(deals.pickupScheduledOn, businessDate))),
       })
       .from(deals);
+
+    // Every payment on the listed deals, voided ones included so the admin sees the full trail.
+    const dealIds = rows.map((row) => row.id);
+    const [paidTotals, paymentRows] = await Promise.all([
+      paidTotalsByDeal(db, dealIds),
+      dealIds.length === 0
+        ? Promise.resolve([])
+        : db
+            .select({
+              id: dealPayments.id,
+              dealId: dealPayments.dealId,
+              amount: dealPayments.amount,
+              paidOn: dealPayments.paidOn,
+              method: dealPayments.method,
+              reference: dealPayments.reference,
+              note: dealPayments.note,
+              recordedAt: dealPayments.recordedAt,
+              voidedAt: dealPayments.voidedAt,
+              voidReason: dealPayments.voidReason,
+            })
+            .from(dealPayments)
+            .where(inArray(dealPayments.dealId, dealIds))
+            .orderBy(desc(dealPayments.paidOn), desc(dealPayments.recordedAt)),
+    ]);
+    const paymentsByDeal = new Map<string, Omit<(typeof paymentRows)[number], "dealId">[]>();
+    for (const { dealId, ...payment } of paymentRows) {
+      paymentsByDeal.set(dealId, [...(paymentsByDeal.get(dealId) ?? []), payment]);
+    }
 
     return c.json({
       limit: 100,
@@ -666,6 +719,11 @@ routes.get("/api/admin/deals", async (c) => {
         collectedWeightQuintals: deal.collectedWeightKg
           ? kilogramsToQuintals(deal.collectedWeightKg)
           : null,
+        acceptedWeightQuintals: deal.acceptedWeightKg
+          ? kilogramsToQuintals(deal.acceptedWeightKg)
+          : null,
+        ...paymentSummary(deal, paidTotals.get(deal.id)),
+        payments: paymentsByDeal.get(deal.id) ?? [],
       })),
     });
   });
@@ -763,6 +821,7 @@ routes.post("/api/admin/deals/:dealId/collection", async (c) => {
           pickupLocation: deals.pickupLocation,
           collectedOn: deals.collectedOn,
           collectedWeightKg: deals.collectedWeightKg,
+          acceptedWeightKg: deals.acceptedWeightKg,
         })
         .from(deals)
         .where(eq(deals.id, dealId.data))
@@ -770,6 +829,8 @@ routes.post("/api/admin/deals/:dealId/collection", async (c) => {
       if (!deal) return { kind: "missing" as const };
       if (deal.status !== "open") return { kind: "closed" as const };
       if (!deal.pickupLocation) return { kind: "location_missing" as const };
+      // The accepted weight and amount owed rest on the collected weight; it can't move under them.
+      if (deal.acceptedWeightKg) return { kind: "inspected" as const };
 
       const now = new Date();
       // Status stays "open": inspection, partial acceptance, and payment come after collection.
@@ -806,11 +867,301 @@ routes.post("/api/admin/deals/:dealId/collection", async (c) => {
     if (result.kind === "location_missing") {
       return c.json({ error: "This deal has no pickup location yet, so a collection cannot be recorded." }, 409);
     }
+    if (result.kind === "inspected") {
+      return c.json({ error: "This deal has already been inspected, so the collection can no longer be changed." }, 409);
+    }
     return c.json({
       collectedOn: parsed.data.collectedOn,
       collectedWeightKg,
       collectedWeightQuintals: kilogramsToQuintals(collectedWeightKg),
     });
+  });
+});
+
+/** Reads a JSON body, or null when it isn't valid JSON. */
+async function readJson(c: { req: { json: () => Promise<unknown> } }) {
+  try {
+    return { ok: true as const, body: await c.req.json() };
+  } catch {
+    return { ok: false as const };
+  }
+}
+
+routes.post("/api/admin/deals/:dealId/inspection", async (c) => {
+  const dealId = z.string().uuid().safeParse(c.req.param("dealId"));
+  if (!dealId.success) return c.json({ error: "Invalid deal ID." }, 400);
+  const json = await readJson(c);
+  if (!json.ok) return c.json({ error: "Request body must be valid JSON." }, 400);
+  const parsed = recordInspectionSchema.safeParse(json.body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message ?? "Enter a valid accepted weight." }, 400);
+  }
+  const acceptedWeightKg = quantityToKilograms(parsed.data.quantity, parsed.data.quantityUnit);
+  const inspectionNotes = parsed.data.notes ?? null;
+
+  return withVerifiedActor(c, ["admin"], async (db, actor) => {
+    const result = await db.transaction(async (tx) => {
+      const [deal] = await tx
+        .select({
+          id: deals.id,
+          offerId: deals.offerId,
+          status: deals.status,
+          offeredPricePerKg: deals.offeredPricePerKg,
+          collectedWeightKg: deals.collectedWeightKg,
+          acceptedWeightKg: deals.acceptedWeightKg,
+          inspectionNotes: deals.inspectionNotes,
+        })
+        .from(deals)
+        .where(eq(deals.id, dealId.data))
+        .for("update");
+      if (!deal) return { kind: "missing" as const };
+      if (deal.status !== "open") return { kind: "closed" as const };
+      if (!deal.collectedWeightKg) return { kind: "not_collected" as const };
+      // Compare in grams, exactly, not as floats.
+      const grams = (kg: string) => BigInt(quantityToKilograms(kg, "kg").replace(".", ""));
+      if (grams(acceptedWeightKg) > grams(deal.collectedWeightKg)) {
+        return { kind: "too_much" as const, collectedWeightKg: deal.collectedWeightKg };
+      }
+      // Once money has gone out against the amount owed, that amount can't change under it.
+      if ((await activePaidPaise(tx, deal.id)) > 0n) return { kind: "paid" as const };
+
+      const now = new Date();
+      await tx.update(deals).set({
+        acceptedWeightKg,
+        inspectionNotes,
+        inspectedAt: now,
+        inspectedBy: actor.id,
+        updatedAt: now,
+      }).where(eq(deals.id, deal.id));
+      await tx.insert(offerEvents).values({
+        offerId: deal.offerId,
+        eventType: deal.acceptedWeightKg ? "inspection_updated" : "inspection_recorded",
+        oldValues: { acceptedWeightKg: deal.acceptedWeightKg, inspectionNotes: deal.inspectionNotes },
+        newValues: {
+          acceptedWeightKg,
+          inspectionNotes,
+          enteredQuantity: parsed.data.quantity,
+          enteredUnit: parsed.data.quantityUnit,
+        },
+        actorType: "admin",
+        actorId: actor.id,
+      });
+      return { kind: "saved" as const, payable: payablePaise(acceptedWeightKg, deal.offeredPricePerKg) };
+    });
+
+    if (result.kind === "missing") return c.json({ error: "Deal not found." }, 404);
+    if (result.kind === "closed") {
+      return c.json({ error: "Inspections can only be recorded for open deals." }, 409);
+    }
+    if (result.kind === "not_collected") {
+      return c.json({ error: "Record the collection before the inspection." }, 409);
+    }
+    if (result.kind === "too_much") {
+      return c.json({
+        error: `The accepted weight can't be more than the collected weight (${kilogramsToQuintals(result.collectedWeightKg)} quintals).`,
+      }, 400);
+    }
+    if (result.kind === "paid") {
+      return c.json({ error: "Payments are already recorded for this deal. Void them before changing the inspection." }, 409);
+    }
+    return c.json({
+      acceptedWeightKg,
+      acceptedWeightQuintals: kilogramsToQuintals(acceptedWeightKg),
+      inspectionNotes,
+      payableAmount: fromPaise(result.payable),
+    });
+  });
+});
+
+routes.post("/api/admin/deals/:dealId/payments", async (c) => {
+  const dealId = z.string().uuid().safeParse(c.req.param("dealId"));
+  if (!dealId.success) return c.json({ error: "Invalid deal ID." }, 400);
+  const json = await readJson(c);
+  if (!json.ok) return c.json({ error: "Request body must be valid JSON." }, 400);
+  const parsed = recordPaymentSchema.safeParse(json.body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message ?? "Enter valid payment details." }, 400);
+  }
+  const payment = parsed.data;
+  // ISO dates compare correctly as strings.
+  if (payment.paidOn > getBusinessDate()) {
+    return c.json({ error: "The payment date cannot be in the future." }, 400);
+  }
+
+  return withVerifiedActor(c, ["admin"], async (db, actor) => {
+    const result = await db.transaction(async (tx) => {
+      // Locking the deal row puts payments for one deal in a queue, so two at once can't overpay it.
+      const [deal] = await tx
+        .select({
+          id: deals.id,
+          offerId: deals.offerId,
+          status: deals.status,
+          offeredPricePerKg: deals.offeredPricePerKg,
+          collectedOn: deals.collectedOn,
+          acceptedWeightKg: deals.acceptedWeightKg,
+        })
+        .from(deals)
+        .where(eq(deals.id, dealId.data))
+        .for("update");
+      if (!deal) return { kind: "missing" as const };
+      if (deal.status === "completed") return { kind: "fully_paid" as const };
+      if (deal.status !== "open") return { kind: "closed" as const };
+      if (!deal.acceptedWeightKg || !deal.collectedOn) return { kind: "not_inspected" as const };
+      if (payment.paidOn < deal.collectedOn) {
+        return { kind: "before_collection" as const, collectedOn: deal.collectedOn };
+      }
+
+      const payable = payablePaise(deal.acceptedWeightKg, deal.offeredPricePerKg);
+      const paidBefore = await activePaidPaise(tx, deal.id);
+      const amount = toPaise(payment.amount);
+      const outstanding = payable - paidBefore;
+      if (amount > outstanding) return { kind: "too_much" as const, outstanding };
+
+      const [saved] = await tx
+        .insert(dealPayments)
+        .values({
+          dealId: deal.id,
+          amount: fromPaise(amount),
+          paidOn: payment.paidOn,
+          method: payment.method,
+          reference: payment.reference ?? null,
+          note: payment.note ?? null,
+          recordedBy: actor.id,
+        })
+        .returning({
+          id: dealPayments.id,
+          amount: dealPayments.amount,
+          paidOn: dealPayments.paidOn,
+          method: dealPayments.method,
+          reference: dealPayments.reference,
+          note: dealPayments.note,
+          recordedAt: dealPayments.recordedAt,
+        });
+      await tx.insert(offerEvents).values({
+        offerId: deal.offerId,
+        eventType: "payment_recorded",
+        newValues: {
+          paymentId: saved.id,
+          amount: saved.amount,
+          paidOn: saved.paidOn,
+          method: saved.method,
+          reference: saved.reference,
+        },
+        actorType: "admin",
+        actorId: actor.id,
+      });
+
+      const paid = paidBefore + amount;
+      const completed = paid === payable;
+      if (completed) {
+        await tx.update(deals).set({ status: "completed", updatedAt: new Date() }).where(eq(deals.id, deal.id));
+        await tx.insert(offerEvents).values({
+          offerId: deal.offerId,
+          eventType: "deal_completed",
+          oldValues: { status: "open" },
+          newValues: { status: "completed" },
+          reason: "Fully paid.",
+          actorType: "system",
+        });
+      }
+      return {
+        kind: "saved" as const,
+        payment: saved,
+        dealStatus: completed ? ("completed" as const) : ("open" as const),
+        summary: paymentSummary(deal, fromPaise(paid)),
+      };
+    });
+
+    if (result.kind === "missing") return c.json({ error: "Deal not found." }, 404);
+    if (result.kind === "fully_paid") return c.json({ error: "This deal is already fully paid." }, 409);
+    if (result.kind === "closed") return c.json({ error: "Payments can only be recorded for open deals." }, 409);
+    if (result.kind === "not_inspected") {
+      return c.json({ error: "Record the inspection first, so the amount owed is known." }, 409);
+    }
+    if (result.kind === "before_collection") {
+      return c.json({ error: "The payment date cannot be before the collection date." }, 400);
+    }
+    if (result.kind === "too_much") {
+      return c.json({
+        error: `That is more than the balance still owed (₹${fromPaise(result.outstanding)}).`,
+        outstandingAmount: fromPaise(result.outstanding),
+      }, 400);
+    }
+    return c.json({ payment: result.payment, dealStatus: result.dealStatus, ...result.summary }, 201);
+  });
+});
+
+routes.post("/api/admin/deals/:dealId/payments/:paymentId/void", async (c) => {
+  const ids = z
+    .object({ dealId: z.string().uuid(), paymentId: z.string().uuid() })
+    .safeParse({ dealId: c.req.param("dealId"), paymentId: c.req.param("paymentId") });
+  if (!ids.success) return c.json({ error: "Invalid deal or payment ID." }, 400);
+  const json = await readJson(c);
+  if (!json.ok) return c.json({ error: "Request body must be valid JSON." }, 400);
+  const parsed = voidPaymentSchema.safeParse(json.body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message ?? "Say why this payment is being voided." }, 400);
+  }
+  const { reason } = parsed.data;
+
+  return withVerifiedActor(c, ["admin"], async (db, actor) => {
+    const result = await db.transaction(async (tx) => {
+      const [deal] = await tx
+        .select({
+          id: deals.id,
+          offerId: deals.offerId,
+          status: deals.status,
+          offeredPricePerKg: deals.offeredPricePerKg,
+          acceptedWeightKg: deals.acceptedWeightKg,
+        })
+        .from(deals)
+        .where(eq(deals.id, ids.data.dealId))
+        .for("update");
+      if (!deal) return { kind: "missing" as const };
+      if (deal.status === "cancelled") return { kind: "closed" as const };
+
+      const now = new Date();
+      const [voided] = await tx
+        .update(dealPayments)
+        .set({ voidedAt: now, voidedBy: actor.id, voidReason: reason })
+        .where(and(
+          eq(dealPayments.id, ids.data.paymentId),
+          eq(dealPayments.dealId, deal.id),
+          isNull(dealPayments.voidedAt),
+        ))
+        .returning({ id: dealPayments.id, amount: dealPayments.amount });
+      if (!voided) return { kind: "payment_missing" as const };
+
+      await tx.insert(offerEvents).values({
+        offerId: deal.offerId,
+        eventType: "payment_voided",
+        oldValues: { paymentId: voided.id, amount: voided.amount },
+        reason,
+        actorType: "admin",
+        actorId: actor.id,
+      });
+      // Money is owed again, so the deal is no longer complete.
+      if (deal.status === "completed") {
+        await tx.update(deals).set({ status: "open", updatedAt: now }).where(eq(deals.id, deal.id));
+        await tx.insert(offerEvents).values({
+          offerId: deal.offerId,
+          eventType: "deal_reopened",
+          oldValues: { status: "completed" },
+          newValues: { status: "open" },
+          reason: "A payment was voided.",
+          actorType: "system",
+        });
+      }
+      const paid = await activePaidPaise(tx, deal.id);
+      return { kind: "voided" as const, summary: paymentSummary(deal, fromPaise(paid)) };
+    });
+
+    if (result.kind === "missing") return c.json({ error: "Deal not found." }, 404);
+    if (result.kind === "closed") return c.json({ error: "Payments on a cancelled deal can't be changed." }, 409);
+    if (result.kind === "payment_missing") {
+      return c.json({ error: "Payment not found, or it was already voided." }, 404);
+    }
+    return c.json({ dealStatus: "open" as const, ...result.summary });
   });
 });
 

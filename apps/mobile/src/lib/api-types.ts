@@ -1625,11 +1625,53 @@ export interface components {
             collectedWeightKg: string | null;
             /** @example 245.5000 */
             collectedWeightQuintals: string | null;
+            /**
+             * @description How much of the collected cocoa was accepted at inspection.
+             * @example 245.5000
+             */
+            acceptedWeightKg: string | null;
+            /** @example 245.5000 */
+            acceptedWeightQuintals: string | null;
+            /** @description The buying team's notes, only when part of the collected cocoa was not accepted. */
+            inspectionNotes: string | null;
+            /**
+             * @description Rupees owed: accepted kg × agreed price. Null until inspection.
+             * @example 245.5000
+             */
+            payableAmount: string | null;
+            /** @example 245.5000 */
+            paidAmount: string;
+            /** @example 245.5000 */
+            outstandingAmount: string | null;
+            paymentStatus: components["schemas"]["PaymentStatus"];
+            /** @description Newest first. */
+            payments: components["schemas"]["FarmerPayment"][];
         };
         /** @enum {string} */
         OfferStatus: "pending" | "invalid_needs_revision" | "accepted" | "rejected" | "withdrawn" | "expired";
         /** @enum {string} */
         DealStatus: "open" | "completed" | "cancelled";
+        /**
+         * @description not_inspected until the buying team records the accepted weight; then unpaid, part_paid or paid.
+         * @enum {string}
+         */
+        PaymentStatus: "not_inspected" | "unpaid" | "part_paid" | "paid";
+        FarmerPayment: {
+            /** Format: uuid */
+            id: string;
+            /** @example 245.5000 */
+            amount: string;
+            /**
+             * Format: date
+             * @example 2026-12-06
+             */
+            paidOn: string;
+            method: components["schemas"]["PaymentMethod"];
+            /** @description UTR or UPI transaction ID. */
+            reference: string | null;
+        };
+        /** @enum {string} */
+        PaymentMethod: "upi" | "bank_transfer";
         Offer: {
             /** Format: uuid */
             id: string;
