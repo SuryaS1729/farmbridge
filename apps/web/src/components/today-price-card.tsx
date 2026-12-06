@@ -1,4 +1,5 @@
-import { useMutation } from '@tanstack/react-query'
+import { PencilSimpleIcon } from '@phosphor-icons/react'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 
 import {
@@ -13,15 +14,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import {
   InputGroup,
   InputGroupAddon,
@@ -31,9 +24,10 @@ import {
 import { Label } from '@/components/ui/label'
 import { apiRequest, getErrorMessage } from '@/lib/api'
 import { formatDateForIndia, formatPrice } from '@/lib/format'
-import type { DailyPrice, TodayPrice } from '@/lib/price'
+import { priceHistoryQueryOptions, type DailyPrice, type TodayPrice } from '@/lib/price'
 import { invalidateQueries, queryKeys } from '@/lib/queries'
 import { toastSuccess } from '@/lib/toast'
+import { cn } from '@/lib/utils'
 
 type PriceUnit = 'quintal' | 'kg'
 
@@ -106,8 +100,51 @@ function priceInputFor(data: TodayPrice, unit: PriceUnit) {
   return formatPrice(unit === 'kg' ? data.price.basePricePerKg : data.price.basePricePerQuintal)
 }
 
-function PriceForm({ today, onPublished }: { today: TodayPrice; onPublished: () => void }) {
-  // Filled in once when the dialog opens, so background refreshes never overwrite what's being typed.
+/** Groups the whole rupees Indian-style (25,000) and keeps the decimals as given. */
+function groupRupees(value: string) {
+  const [whole, fraction] = value.split('.')
+  const grouped = new Intl.NumberFormat('en-IN').format(BigInt(whole))
+  return fraction ? `${grouped}.${fraction}` : grouped
+}
+
+/** The most recent price published before today, from the last week, for context while setting today's. */
+function usePreviousPrice(today: TodayPrice) {
+  const history = useQuery(priceHistoryQueryOptions('week'))
+  const earlier = (history.data?.points ?? []).filter((point) => point.businessDate < today.businessDate)
+  return earlier[earlier.length - 1] ?? null
+}
+
+/** "▲ ₹5 (2.0%) since 04-12" against the previous published price. */
+function ChangeSincePrevious({ current, previous }: { current: string; previous: { businessDate: string; basePricePerKg: string } }) {
+  const now = paisePerQuintal(current, 'kg')
+  const before = paisePerQuintal(previous.basePricePerKg, 'kg')
+  if (before === 0n) return null
+  const since = `since ${formatDateForIndia(previous.businessDate)}`
+  if (now === before) return <span className="text-muted-foreground">No change {since}</span>
+  const diff = now - before
+  const abs = diff < 0n ? -diff : diff
+  const rupees = formatPrice(`${abs / 10_000n}.${(abs % 10_000n).toString().padStart(4, '0')}`)
+  const percent = (Number(abs) / Number(before)) * 100
+  return (
+    <span className={diff > 0n ? 'text-primary' : 'text-destructive'}>
+      {diff > 0n ? '▲' : '▼'} ₹{groupRupees(rupees)} ({percent.toFixed(1)}%) {since}
+    </span>
+  )
+}
+
+function PriceEditor({
+  today,
+  previous,
+  onCancel,
+  onPublished,
+}: {
+  today: TodayPrice
+  previous: { businessDate: string; basePricePerKg: string } | null
+  /** Null when there is nothing to go back to, because no price is published yet. */
+  onCancel: (() => void) | null
+  onPublished: () => void
+}) {
+  // Filled in once when editing starts, so background refreshes never overwrite what's being typed.
   const [priceInput, setPriceInput] = useState(() => priceInputFor(today, 'kg'))
   const [priceUnit, setPriceUnit] = useState<PriceUnit>('kg')
   const [error, setError] = useState<string | null>(null)
@@ -121,13 +158,16 @@ function PriceForm({ today, onPublished }: { today: TodayPrice; onPublished: () 
     onSuccess: () => invalidateQueries(queryKeys.prices, queryKeys.offers, queryKeys.farmers),
   })
 
+  const trimmed = priceInput.trim()
+  const otherUnit: PriceUnit = priceUnit === 'kg' ? 'quintal' : 'kg'
+  const converted = pricePatterns[priceUnit].test(trimmed) ? convertPriceInput(trimmed, priceUnit, otherUnit) : null
+
   // Submitting the form only opens the confirm dialog; the price is sent from there.
   function reviewPrice(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setError(null)
 
-    const basePrice = priceInput.trim()
-    if (!pricePatterns[priceUnit].test(basePrice)) {
+    if (!pricePatterns[priceUnit].test(trimmed)) {
       setError(
         priceUnit === 'kg'
           ? 'Enter a kg price with up to four decimal places.'
@@ -135,13 +175,13 @@ function PriceForm({ today, onPublished }: { today: TodayPrice; onPublished: () 
       )
       return
     }
-    if (paisePerQuintal(basePrice, priceUnit) === 0n) {
+    if (paisePerQuintal(trimmed, priceUnit) === 0n) {
       setError('Enter a base price above ₹0.')
       return
     }
 
     setPriceConfirmError(null)
-    setConfirmingPrice(buildPriceConfirmation(basePrice, priceUnit, today.price))
+    setConfirmingPrice(buildPriceConfirmation(trimmed, priceUnit, today.price))
   }
 
   async function publishPrice(confirmation: PriceConfirmation) {
@@ -149,6 +189,7 @@ function PriceForm({ today, onPublished }: { today: TodayPrice; onPublished: () 
     try {
       await publishMutation.mutateAsync({ priceUnit: confirmation.priceUnit, basePrice: confirmation.basePrice })
       toastSuccess('Today’s Cocoa price is published.')
+      setConfirmingPrice(null)
       onPublished()
     } catch (requestError) {
       setPriceConfirmError(getErrorMessage(requestError))
@@ -157,35 +198,40 @@ function PriceForm({ today, onPublished }: { today: TodayPrice; onPublished: () 
 
   return (
     <>
-      <form className="grid gap-4" onSubmit={reviewPrice}>
-        <DialogHeader>
-          <DialogTitle>{today.price ? 'Edit today’s Cocoa price' : 'Publish today’s Cocoa price'}</DialogTitle>
-          <DialogDescription>
-            Farmers see this per kg and can’t quote below it. 1 quintal = 100 kg.
-          </DialogDescription>
-        </DialogHeader>
-        <div className="grid gap-2">
-          <Label htmlFor="price">Base price</Label>
-          <div className="flex gap-1" role="group" aria-label="Price unit">
-            {(['kg', 'quintal'] as const).map((unit) => (
-              <Button
-                key={unit}
-                type="button"
-                size="sm"
-                variant={priceUnit === unit ? 'default' : 'outline'}
-                aria-pressed={priceUnit === unit}
-                onClick={() => {
-                  setPriceInput((current) => convertPriceInput(current, priceUnit, unit))
-                  setPriceUnit(unit)
-                }}
-              >
-                {unit === 'quintal' ? 'Per quintal' : 'Per kg'}
-              </Button>
-            ))}
+      <form
+        className="grid gap-5"
+        onSubmit={reviewPrice}
+        onKeyDown={(event) => {
+          // Keys from the confirm dialog bubble here through the portal; Escape there only closes the dialog.
+          if (event.key === 'Escape' && onCancel && !confirmingPrice) onCancel()
+        }}
+      >
+        <div className="grid gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <Label htmlFor="price" className="text-base">
+              {today.price ? 'New base price' : 'Base price'}
+            </Label>
+            <div className="flex gap-1" role="group" aria-label="Price unit">
+              {(['kg', 'quintal'] as const).map((unit) => (
+                <Button
+                  key={unit}
+                  type="button"
+                  size="sm"
+                  variant={priceUnit === unit ? 'default' : 'outline'}
+                  aria-pressed={priceUnit === unit}
+                  onClick={() => {
+                    setPriceInput((current) => convertPriceInput(current, priceUnit, unit))
+                    setPriceUnit(unit)
+                  }}
+                >
+                  {unit === 'quintal' ? 'Per quintal' : 'Per kg'}
+                </Button>
+              ))}
+            </div>
           </div>
-          <InputGroup>
-            <InputGroupAddon>
-              <InputGroupText>₹</InputGroupText>
+          <InputGroup className="h-16">
+            <InputGroupAddon className="pl-4">
+              <InputGroupText className="font-heading text-2xl">₹</InputGroupText>
             </InputGroupAddon>
             <InputGroupInput
               id="price"
@@ -193,24 +239,45 @@ function PriceForm({ today, onPublished }: { today: TodayPrice; onPublished: () 
               inputMode="decimal"
               autoComplete="off"
               autoFocus
-              placeholder={priceUnit === 'kg' ? 'e.g. 250.00' : 'e.g. 25000.00'}
+              className="h-full font-heading text-3xl tabular-nums md:text-3xl"
+              placeholder={priceUnit === 'kg' ? '250.00' : '25000.00'}
               value={priceInput}
               onChange={(event) => setPriceInput(event.target.value)}
+              aria-invalid={error ? true : undefined}
               aria-describedby="price-help"
             />
-            <InputGroupAddon align="inline-end">
-              <InputGroupText>per {priceUnit === 'kg' ? 'kg' : 'quintal'}</InputGroupText>
+            <InputGroupAddon align="inline-end" className="pr-4">
+              <InputGroupText className="text-base">per {priceUnit}</InputGroupText>
             </InputGroupAddon>
           </InputGroup>
-          <p id="price-help" className="text-xs text-muted-foreground">
-            {priceUnit === 'kg' ? 'Up to four decimal places.' : 'Up to two decimal places.'}
+          <p id="price-help" className="text-muted-foreground tabular-nums" aria-live="polite">
+            {converted && trimmed ? (
+              <>
+                That’s <span className="font-medium text-foreground">₹{groupRupees(converted)} per {otherUnit}</span>.{' '}
+              </>
+            ) : null}
+            {priceUnit === 'kg' ? 'Up to four decimal places.' : 'Up to two decimal places.'} 1 quintal = 100 kg.
           </p>
+          {error ? <p className="text-sm text-destructive" role="alert">{error}</p> : null}
         </div>
-        {error ? <p className="text-sm text-destructive" role="alert">{error}</p> : null}
-        <DialogFooter>
-          <DialogClose render={<Button type="button" variant="outline" />}>Cancel</DialogClose>
-          <Button type="submit">Review price</Button>
-        </DialogFooter>
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-muted-foreground tabular-nums">
+            {previous
+              ? `Last published ₹${groupRupees(formatPrice(previous.basePricePerKg))} / kg on ${formatDateForIndia(previous.businessDate)}.`
+              : 'Farmers see this per kg and can’t quote below it.'}
+          </p>
+          <div className="flex gap-2">
+            {onCancel ? (
+              <Button type="button" size="lg" variant="outline" onClick={onCancel}>
+                Cancel
+              </Button>
+            ) : null}
+            <Button type="submit" size="lg" className="px-5">
+              Review price
+            </Button>
+          </div>
+        </div>
       </form>
 
       <AlertDialog
@@ -291,19 +358,59 @@ function PriceForm({ today, onPublished }: { today: TodayPrice; onPublished: () 
   )
 }
 
-type PriceDialogProps = {
-  today: TodayPrice
-  open: boolean
-  onOpenChange: (open: boolean) => void
-}
+/**
+ * Today's Cocoa price, large, with the price edited in place.
+ * Nothing is sent until the confirm dialog. With no price published yet, the editor is open from the start.
+ */
+export function TodayPriceCard({ today }: { today: TodayPrice }) {
+  const [editing, setEditing] = useState(false)
+  const previous = usePreviousPrice(today)
+  const price = today.price
+  const showEditor = editing || !price
 
-/** Enter today's price, then confirm it. Nothing is sent until the confirm step. */
-export function PriceDialog({ today, open, onOpenChange }: PriceDialogProps) {
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
-        <PriceForm today={today} onPublished={() => onOpenChange(false)} />
-      </DialogContent>
-    </Dialog>
+    <Card className={cn('gap-5', price ? undefined : 'ring-2 ring-destructive/50')}>
+      <CardHeader className="flex flex-wrap items-start justify-between gap-4">
+        <div className="grid gap-1">
+          <CardTitle className="text-lg">Today’s Cocoa price</CardTitle>
+          <CardDescription className="tabular-nums">
+            {price
+              ? `Published for ${formatDateForIndia(today.businessDate)}. Farmers can’t quote below it.`
+              : `Not published for ${formatDateForIndia(today.businessDate)}. Farmers can’t submit quotes until you publish it.`}
+          </CardDescription>
+        </div>
+        {price && !editing ? (
+          <Button size="lg" variant="outline" onClick={() => setEditing(true)}>
+            <PencilSimpleIcon aria-hidden />
+            Edit price
+          </Button>
+        ) : null}
+      </CardHeader>
+
+      {price ? (
+        <CardContent className="gap-1">
+          <p className="flex flex-wrap items-baseline gap-x-2 font-heading tabular-nums">
+            <span className="text-3xl text-muted-foreground">₹</span>
+            <span className="text-6xl leading-none">{groupRupees(formatPrice(price.basePricePerKg))}</span>
+            <span className="text-xl text-muted-foreground">/ kg</span>
+          </p>
+          <p className="flex flex-wrap gap-x-4 text-base tabular-nums">
+            <span className="text-muted-foreground">₹{groupRupees(formatPrice(price.basePricePerQuintal))} / quintal</span>
+            {previous ? <ChangeSincePrevious current={price.basePricePerKg} previous={previous} /> : null}
+          </p>
+        </CardContent>
+      ) : null}
+
+      {showEditor ? (
+        <CardContent className={price ? 'border-t pt-5' : undefined}>
+          <PriceEditor
+            today={today}
+            previous={previous}
+            onCancel={price ? () => setEditing(false) : null}
+            onPublished={() => setEditing(false)}
+          />
+        </CardContent>
+      ) : null}
+    </Card>
   )
 }

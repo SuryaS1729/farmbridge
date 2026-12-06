@@ -1,17 +1,16 @@
 import { CaretRightIcon, CheckCircleIcon } from '@phosphor-icons/react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { useState } from 'react'
 
-import { PriceDialog } from '@/components/price-dialog'
 import { PriceHistoryCard } from '@/components/price-history-card'
 import { RefreshStatus } from '@/components/refresh-status'
+import { TodayPriceCard } from '@/components/today-price-card'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { getErrorMessage } from '@/lib/api'
 import { defaultDealListQueryOptions, type DealsSearch } from '@/lib/deals'
-import { formatDateForIndia, formatPrice, greetingForIndia } from '@/lib/format'
+import { formatDateForIndia, greetingForIndia } from '@/lib/format'
 import { defaultOfferQueueQueryOptions, type QuotesSearch } from '@/lib/offers'
 import { todayPriceQueryOptions } from '@/lib/price'
 import { useNow } from '@/lib/use-now'
@@ -74,7 +73,6 @@ function TaskCard({ title, description, tasks }: { title: string; description: s
 
 export function TodayPage() {
   const now = useNow()
-  const [editingPrice, setEditingPrice] = useState(false)
   const priceQuery = useQuery(todayPriceQueryOptions)
   const offersQuery = useQuery(defaultOfferQueueQueryOptions)
   const dealsQuery = useQuery(defaultDealListQueryOptions)
@@ -169,31 +167,7 @@ export function TodayPage() {
         </Alert>
       ) : null}
 
-      {today ? (
-        <Card size="sm" className={today.price ? undefined : 'ring-2 ring-destructive/50'}>
-          <CardContent className="flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <h2 className="text-muted-foreground">Today’s Cocoa price</h2>
-              {today.price ? (
-                <p className="tabular-nums">
-                  <span className="font-heading text-2xl">₹{formatPrice(today.price.basePricePerKg)}</span> / kg
-                  <span className="ml-3 text-muted-foreground">
-                    ₹{formatPrice(today.price.basePricePerQuintal)} / quintal
-                  </span>
-                </p>
-              ) : (
-                <>
-                  <p className="font-heading text-2xl">Not published yet</p>
-                  <p className="text-muted-foreground">Farmers can’t submit quotes until you publish it.</p>
-                </>
-              )}
-            </div>
-            <Button variant={today.price ? 'outline' : 'default'} onClick={() => setEditingPrice(true)}>
-              {today.price ? 'Edit price' : 'Publish price'}
-            </Button>
-          </CardContent>
-        </Card>
-      ) : null}
+      {today ? <TodayPriceCard today={today} /> : null}
 
       <PriceHistoryCard />
 
@@ -217,8 +191,6 @@ export function TodayPage() {
           tasks={waitingTasks}
         />
       ) : null}
-
-      {today ? <PriceDialog today={today} open={editingPrice} onOpenChange={setEditingPrice} /> : null}
     </section>
   )
 }
