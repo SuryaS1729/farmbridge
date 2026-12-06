@@ -262,7 +262,7 @@ const styles = StyleSheet.create({
     overflow: "hidden",
   },
   glow: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
   },
   heading: {
     flexDirection: "row",
