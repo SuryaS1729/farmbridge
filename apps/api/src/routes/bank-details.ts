@@ -19,6 +19,7 @@ import {
   errorResponse,
   jsonBody,
   jsonResponse,
+  orNull,
   timestamp,
   validationHook,
   verifiedActorErrors,
@@ -83,7 +84,7 @@ const getBankDetailsRoute = createRoute({
   responses: {
     200: jsonResponse(
       "The masked details, or null if none are saved.",
-      z.object({ bankDetails: maskedBankDetailsSchema.nullable() }),
+      z.object({ bankDetails: orNull(maskedBankDetailsSchema) }),
     ),
     ...verifiedActorErrors,
   },

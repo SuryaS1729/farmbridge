@@ -86,3 +86,12 @@ function fieldErrors(error: z.ZodError): Record<string, string[]> {
   }
   return fields;
 }
+
+/**
+ * A named schema or null. Use this, not `.nullable()`, on a schema that has an
+ * `.openapi("Name")`: `.nullable()` makes the shared component itself nullable,
+ * so every other use of it turns nullable in generated clients too.
+ */
+export function orNull<T extends z.ZodType>(schema: T) {
+  return z.union([schema, z.null()]);
+}

@@ -211,7 +211,14 @@
             "format": "uuid"
           },
           "dealStatus": {
-            "$ref": "#/components/schemas/DealStatus"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DealStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "acceptedAt": {
             "type": [
@@ -350,15 +357,11 @@
         ]
       },
       "DealStatus": {
-        "type": [
-          "string",
-          "null"
-        ],
+        "type": "string",
         "enum": [
           "open",
           "completed",
-          "cancelled",
-          null
+          "cancelled"
         ]
       },
       "Offer": {
@@ -476,10 +479,7 @@
         ]
       },
       "FarmerProfile": {
-        "type": [
-          "object",
-          "null"
-        ],
+        "type": "object",
         "properties": {
           "aadhaarName": {
             "type": [
@@ -563,10 +563,7 @@
         ]
       },
       "MaskedBankDetails": {
-        "type": [
-          "object",
-          "null"
-        ],
+        "type": "object",
         "properties": {
           "accountHolderName": {
             "type": "string"
@@ -1535,7 +1532,14 @@
                   "type": "object",
                   "properties": {
                     "profile": {
-                      "$ref": "#/components/schemas/FarmerProfile"
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/FarmerProfile"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     },
                     "onboarded": {
                       "type": "boolean"
@@ -2184,7 +2188,14 @@
                   "type": "object",
                   "properties": {
                     "bankDetails": {
-                      "$ref": "#/components/schemas/MaskedBankDetails"
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/MaskedBankDetails"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "required": [

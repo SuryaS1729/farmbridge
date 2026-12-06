@@ -1,11 +1,23 @@
+import type { components, paths } from "@/lib/api-types";
 import { authClient } from "@/lib/auth-client";
 
-export type DailyCocoaPrice = {
-  businessDate: string;
-  basePricePerKg: string;
-  basePricePerQuintal: string;
-  currency: string;
-};
+// Request and response types come from the API's OpenAPI spec, generated into
+// api-types.ts. After an API change: `pnpm --filter api openapi`, then
+// `pnpm --filter mobile api-types`.
+type Schemas = components["schemas"];
+type Method = "get" | "post" | "patch" | "delete";
+type Operation<P extends keyof paths, M extends Method> = NonNullable<paths[P][M]>;
+type Json<T> = T extends { content: { "application/json": infer Body } } ? Body : never;
+/** The JSON body of a route's success reply (200, or 201 for a create). */
+type Success<P extends keyof paths, M extends Method> =
+  Operation<P, M> extends { responses: infer R }
+    ? R extends { 200: infer Ok } ? Json<Ok> : R extends { 201: infer Created } ? Json<Created> : never
+    : never;
+/** The JSON body a route accepts. */
+type RequestBody<P extends keyof paths, M extends Method> =
+  Operation<P, M> extends { requestBody: infer B } ? Json<B> : never;
+
+export type DailyCocoaPrice = NonNullable<Schemas["TodayPrice"]["price"]>;
 
 export function formatPricePerKg(value: string) {
   const [whole, fraction = ""] = value.split(".");
@@ -60,63 +72,21 @@ export function todayInIndia(now = new Date()) {
   return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
-export type TodayPriceResponse = {
-  businessDate: string;
-  price: DailyCocoaPrice | null;
-};
+export type TodayPriceResponse = Schemas["TodayPrice"];
 
-export type QuoteInput = {
-  offeredPricePerKg: string;
-  quantity: string;
-  quantityUnit: "kg" | "quintal";
-  moisturePercent: number;
-  beanCountPer100g: number;
-  readyOn: string;
-} & (
-  | { pickupAddressId: string; newPickupAddress?: never }
-  | { newPickupAddress: AddressInput; pickupAddressId?: never }
-);
+/**
+ * A new or revised quote. The spec can't say "exactly one pickup address" (the API
+ * checks that in code), so that rule is added here on top of the generated body.
+ */
+export type QuoteInput = RequestBody<"/api/offers", "post"> &
+  (
+    | { pickupAddressId: string; newPickupAddress?: never }
+    | { newPickupAddress: AddressInput; pickupAddressId?: never }
+  );
 
-export type SubmittedOffer = {
-  id: string;
-  status: string;
-  expiresAt: string;
-};
+export type SubmittedOffer = Schemas["Offer"];
 
-export type FarmerOffer = {
-  id: string;
-  offeredPricePerKg: string;
-  quantityKg: string;
-  quantityQuintals: string;
-  moisturePercent: string;
-  beanCountPer100g: string;
-  readyOn: string;
-  offerPickupLocation: string | null;
-  status:
-    | "pending"
-    | "invalid_needs_revision"
-    | "accepted"
-    | "rejected"
-    | "withdrawn"
-    | "expired";
-  rejectionReason: string | null;
-  submittedAt: string;
-  expiresAt: string;
-  dealId: string | null;
-  dealStatus: "open" | "completed" | "cancelled" | null;
-  acceptedAt: string | null;
-  dealOfferedPricePerKg: string | null;
-  dealQuantityKg: string | null;
-  dealQuantityQuintals: string | null;
-  dealMoisturePercent: string | null;
-  dealBeanCountPer100g: string | null;
-  dealReadyOn: string | null;
-  pickupLocation: string | null;
-  pickupScheduledOn: string | null;
-  collectedOn: string | null;
-  collectedWeightKg: string | null;
-  collectedWeightQuintals: string | null;
-};
+export type FarmerOffer = Schemas["FarmerOffer"];
 
 const API_BASE_URL = (
   process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:8787"
@@ -142,26 +112,20 @@ async function request<T>(path: string, options: { method: "GET" | "POST" | "PAT
 }
 
 export function getTodayPrice() {
-  return request<TodayPriceResponse>("/api/prices/today", { method: "GET" });
+  return request<Success<"/api/prices/today", "get">>("/api/prices/today", { method: "GET" });
 }
 
-export type PriceHistoryRange = "week" | "month" | "year";
+export type PriceHistoryRange = Schemas["PriceHistoryRange"];
 
-export type PriceHistoryResponse = {
-  range: PriceHistoryRange;
-  /** First and last day of the range, ISO `YYYY-MM-DD`. */
-  from: string;
-  to: string;
-  /** Published prices, oldest first; days with no price are left out. */
-  points: { businessDate: string; basePricePerKg: string }[];
-};
+/** Published prices from `from` to `to`, oldest first; days with no price are left out. */
+export type PriceHistoryResponse = Schemas["PriceHistory"];
 
 export function getPriceHistory(range: PriceHistoryRange) {
-  return request<PriceHistoryResponse>(`/api/prices/history?range=${range}`, { method: "GET" });
+  return request<Success<"/api/prices/history", "get">>(`/api/prices/history?range=${range}`, { method: "GET" });
 }
 
 export function submitQuote(input: QuoteInput) {
-  return request<{ offer: SubmittedOffer }>("/api/offers", {
+  return request<Success<"/api/offers", "post">>("/api/offers", {
     method: "POST",
     body: input,
   });
@@ -169,7 +133,7 @@ export function submitQuote(input: QuoteInput) {
 
 /** Changes an open quote. It goes back to "pending" and keeps its end-of-day expiry. */
 export function reviseQuote(offerId: string, input: QuoteInput) {
-  return request<{ offer: SubmittedOffer }>(`/api/offers/${offerId}/revise`, {
+  return request<Success<"/api/offers/{offerId}/revise", "post">>(`/api/offers/${offerId}/revise`, {
     method: "POST",
     body: input,
   });
@@ -214,124 +178,86 @@ export function findActiveDeals(quotes: FarmerOffer[] | undefined) {
 }
 
 export function getMyQuotes() {
-  return request<{ offers: FarmerOffer[] }>("/api/offers/mine", {
+  return request<Success<"/api/offers/mine", "get">>("/api/offers/mine", {
     method: "GET",
   });
 }
 
 export function savePickupLocation(dealId: string, pickupLocation: string) {
-  return request<{ pickupLocation: string }>(`/api/deals/${dealId}/pickup-location`, {
+  return request<Success<"/api/deals/{dealId}/pickup-location", "post">>(`/api/deals/${dealId}/pickup-location`, {
     method: "POST",
     body: { pickupLocation },
   });
 }
 
-export type FarmerProfileInput = {
-  aadhaarName: string;
-  village: string;
-  mandal: string;
-  farmSizeAcres: string;
-  cocoaTreeCount: number;
-};
+export type FarmerProfileInput = RequestBody<"/api/farmer/profile", "post">;
 
-export type FarmerProfile = {
-  aadhaarName: string | null;
-  village: string | null;
-  mandal: string | null;
-  farmSizeAcres: string | null;
-  cocoaTreeCount: number | null;
-  onboardedAt: string | null;
-};
+export type FarmerProfile = Schemas["FarmerProfile"];
 
-export type FarmerProfileResponse = {
-  profile: FarmerProfile | null;
-  onboarded: boolean;
-};
+export type FarmerProfileResponse = Success<"/api/farmer/profile", "get">;
 
 export function getFarmerProfile() {
-  return request<FarmerProfileResponse>("/api/farmer/profile", {
+  return request<Success<"/api/farmer/profile", "get">>("/api/farmer/profile", {
     method: "GET",
   });
 }
 
 export function saveFarmerProfile(input: FarmerProfileInput) {
-  return request<FarmerProfileResponse>("/api/farmer/profile", {
+  return request<Success<"/api/farmer/profile", "post">>("/api/farmer/profile", {
     method: "POST",
     body: input,
   });
 }
 
-export type AddressInput = {
-  label: string;
-  address: string;
-};
+export type AddressInput = RequestBody<"/api/farmer/addresses/{addressId}", "patch">;
 
-export type FarmerAddress = AddressInput & {
-  id: string;
-  isDefault: boolean;
-  createdAt: string;
-};
+export type FarmerAddress = Schemas["FarmerAddress"];
 
 export function getAddresses() {
-  return request<{ addresses: FarmerAddress[] }>("/api/farmer/addresses", {
+  return request<Success<"/api/farmer/addresses", "get">>("/api/farmer/addresses", {
     method: "GET",
   });
 }
 
-export function createAddress(input: AddressInput & { isDefault?: boolean }) {
-  return request<{ address: FarmerAddress }>("/api/farmer/addresses", {
+export function createAddress(input: RequestBody<"/api/farmer/addresses", "post">) {
+  return request<Success<"/api/farmer/addresses", "post">>("/api/farmer/addresses", {
     method: "POST",
     body: input,
   });
 }
 
 export function updateAddress(id: string, input: AddressInput) {
-  return request<{ address: FarmerAddress }>(`/api/farmer/addresses/${id}`, {
+  return request<Success<"/api/farmer/addresses/{addressId}", "patch">>(`/api/farmer/addresses/${id}`, {
     method: "PATCH",
     body: input,
   });
 }
 
 export function setDefaultAddress(id: string) {
-  return request<{ id: string }>(`/api/farmer/addresses/${id}/default`, {
+  return request<Success<"/api/farmer/addresses/{addressId}/default", "post">>(`/api/farmer/addresses/${id}/default`, {
     method: "POST",
   });
 }
 
 export function deleteAddress(id: string) {
-  return request<{ id: string }>(`/api/farmer/addresses/${id}`, {
+  return request<Success<"/api/farmer/addresses/{addressId}", "delete">>(`/api/farmer/addresses/${id}`, {
     method: "DELETE",
   });
 }
 
 /** Where the buying team sends the farmer's money. The full account number is never sent back. */
-export type BankDetails = {
-  accountHolderName: string;
-  accountNumberLast4: string;
-  ifsc: string;
-  bankName: string | null;
-  branchName: string | null;
-  upiId: string | null;
-  updatedAt: string;
-};
+export type BankDetails = Schemas["MaskedBankDetails"];
 
-export type BankDetailsInput = {
-  accountHolderName: string;
-  accountNumber: string;
-  ifsc: string;
-  bankName: string | null;
-  branchName: string | null;
-  upiId: string | null;
-};
+export type BankDetailsInput = RequestBody<"/api/farmer/bank-details", "post">;
 
 export function getBankDetails() {
-  return request<{ bankDetails: BankDetails | null }>("/api/farmer/bank-details", {
+  return request<Success<"/api/farmer/bank-details", "get">>("/api/farmer/bank-details", {
     method: "GET",
   });
 }
 
 export function saveBankDetails(input: BankDetailsInput) {
-  return request<{ bankDetails: BankDetails }>("/api/farmer/bank-details", {
+  return request<Success<"/api/farmer/bank-details", "post">>("/api/farmer/bank-details", {
     method: "POST",
     body: input,
   });

@@ -20,6 +20,7 @@ import {
   errorResponse,
   jsonBody,
   jsonResponse,
+  orNull,
   timestamp,
   validationHook,
   verifiedActorErrors,
@@ -78,7 +79,7 @@ const getProfileRoute = createRoute({
   responses: {
     200: jsonResponse(
       "The profile, or null before onboarding.",
-      z.object({ profile: farmerProfileSchema.nullable(), onboarded: z.boolean() }),
+      z.object({ profile: orNull(farmerProfileSchema), onboarded: z.boolean() }),
     ),
     ...verifiedActorErrors,
   },
