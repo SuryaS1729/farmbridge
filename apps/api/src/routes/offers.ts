@@ -1,20 +1,30 @@
+import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { and, desc, eq, inArray, lte } from "drizzle-orm";
-import { Hono, type Context } from "hono";
-import { z } from "zod";
 
 import type { createDb } from "../db/client";
 import { commodities, dailyPrices, deals, farmerAddresses, farmerProfile, offerEvents, offers } from "../db/schema";
 import { createFarmerAddress, ensureFarmerProfileId } from "../lib/farmer-addresses";
 import { MAX_ADDRESSES_PER_FARMER } from "../validation/farmer-address";
 import { getBusinessDate } from "../lib/business-date";
-import { withVerifiedActor } from "../lib/with-verified-actor";
+import { type ApiContext, withVerifiedActor } from "../lib/with-verified-actor";
+import {
+  decimalString,
+  errorResponse,
+  errorSchema,
+  isoDate,
+  jsonBody,
+  jsonResponse,
+  timestamp,
+  validationHook,
+  verifiedActorErrors,
+} from "../openapi/common";
 import {
   decimalToTenThousandths,
   quantityToKilograms,
   submitOfferSchema,
 } from "../validation/quotes";
 
-const routes = new Hono<{ Bindings: CloudflareBindings }>();
+const routes = new OpenAPIHono<{ Bindings: CloudflareBindings }>();
 
 type Database = ReturnType<typeof createDb>["db"];
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
@@ -43,7 +53,95 @@ function kilogramsToQuintals(value: string) {
   return fractionQuintals ? `${wholeQuintals}.${fractionQuintals}` : wholeQuintals.toString();
 }
 
-routes.get("/api/offers/mine", async (c) =>
+// ---------- Schemas ----------
+
+const offerStatusSchema = z
+  .enum(["pending", "invalid_needs_revision", "accepted", "rejected", "withdrawn", "expired"])
+  .openapi("OfferStatus");
+
+const dealStatusSchema = z.enum(["open", "completed", "cancelled"]).openapi("DealStatus");
+
+/** A quote as stored, sent back after submitting or revising it. */
+const offerSchema = z
+  .object({
+    id: z.uuid(),
+    farmerId: z.uuid(),
+    dailyPriceId: z.uuid(),
+    offeredPricePerKg: decimalString,
+    quantityKg: decimalString,
+    moisturePercent: decimalString,
+    beanCountPer100g: decimalString,
+    readyOn: isoDate,
+    pickupLocation: z.string().nullable(),
+    status: offerStatusSchema,
+    rejectionReason: z.string().nullable(),
+    submittedAt: timestamp,
+    expiresAt: timestamp,
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  })
+  .openapi("Offer");
+
+/** A quote in the farmer's list, with its deal's details once accepted. */
+const farmerOfferSchema = z
+  .object({
+    id: z.uuid(),
+    offeredPricePerKg: decimalString,
+    quantityKg: decimalString,
+    quantityQuintals: decimalString,
+    moisturePercent: decimalString,
+    beanCountPer100g: decimalString,
+    readyOn: isoDate,
+    offerPickupLocation: z.string().nullable(),
+    status: offerStatusSchema,
+    rejectionReason: z.string().nullable(),
+    submittedAt: timestamp,
+    expiresAt: timestamp,
+    dealId: z.uuid().nullable(),
+    dealStatus: dealStatusSchema.nullable(),
+    acceptedAt: timestamp.nullable(),
+    dealOfferedPricePerKg: decimalString.nullable(),
+    dealQuantityKg: decimalString.nullable(),
+    dealQuantityQuintals: decimalString.nullable(),
+    dealMoisturePercent: decimalString.nullable(),
+    dealBeanCountPer100g: decimalString.nullable(),
+    dealReadyOn: isoDate.nullable(),
+    pickupLocation: z.string().nullable().openapi({ description: "The deal's pickup location." }),
+    pickupScheduledOn: isoDate.nullable(),
+    collectedOn: isoDate.nullable(),
+    collectedWeightKg: decimalString.nullable(),
+    collectedWeightQuintals: decimalString.nullable(),
+  })
+  .openapi("FarmerOffer");
+
+const belowBasePriceSchema = errorSchema
+  .extend({ basePricePerKg: decimalString })
+  .openapi("BelowBasePriceError");
+
+/** The replies the shared quote checks can send. */
+const quoteProblemResponses = {
+  400: errorResponse("Invalid quote details, no single pickup address, or a ready date in the past."),
+  409: errorResponse(
+    "No price published today, an active quote already exists, the saved address is gone, or the address limit is reached.",
+  ),
+  422: jsonResponse("The offer price is below today's base price.", belowBasePriceSchema),
+};
+
+// ---------- My quotes ----------
+
+const listMyOffersRoute = createRoute({
+  method: "get",
+  path: "/api/offers/mine",
+  tags: ["Offers"],
+  summary: "The farmer's quotes and deals, newest first",
+  description: "Marks open quotes past their expiry as expired first. At most 100.",
+  responses: {
+    200: jsonResponse("The farmer's quotes.", z.object({ offers: z.array(farmerOfferSchema) })),
+    ...verifiedActorErrors,
+  },
+});
+
+routes.openapi(listMyOffersRoute, async (c) =>
   withVerifiedActor(c, ["farmer"], async (db, actor) => {
     const now = new Date();
     return db.transaction(async (tx) => {
@@ -52,7 +150,7 @@ routes.get("/api/offers/mine", async (c) =>
         .from(farmerProfile)
         .where(eq(farmerProfile.authUserId, actor.id))
         .limit(1);
-      if (!profile) return c.json({ offers: [] });
+      if (!profile) return c.json({ offers: [] }, 200);
 
       const expired = await tx
         .select({ id: offers.id, status: offers.status })
@@ -125,27 +223,38 @@ routes.get("/api/offers/mine", async (c) =>
             ? kilogramsToQuintals(offer.collectedWeightKg)
             : null,
         })),
-      });
+      }, 200);
     });
   }),
 );
 
-routes.post("/api/deals/:dealId/pickup-location", async (c) => {
-  const dealId = z.string().uuid().safeParse(c.req.param("dealId"));
-  if (!dealId.success) return c.json({ error: "Invalid deal ID." }, 400);
+// ---------- Deal pickup location ----------
 
-  let body: unknown;
-  try {
-    body = await c.req.json();
-  } catch {
-    return c.json({ error: "Request body must be valid JSON." }, 400);
-  }
-  const parsed = z.object({
-    pickupLocation: z.string().trim().min(5).max(500),
-  }).safeParse(body);
-  if (!parsed.success) {
-    return c.json({ error: "Enter a pickup location between 5 and 500 characters." }, 400);
-  }
+const savePickupLocationRoute = createRoute({
+  method: "post",
+  path: "/api/deals/{dealId}/pickup-location",
+  tags: ["Offers"],
+  summary: "Set or change where an open deal's cocoa is collected",
+  request: {
+    params: z.object({
+      dealId: z.uuid({ error: "Invalid deal ID." }).openapi({ param: { name: "dealId", in: "path" } }),
+    }),
+    body: jsonBody(z.object({ pickupLocation: z.string().trim().min(5).max(500) })),
+  },
+  responses: {
+    200: jsonResponse("The saved pickup location.", z.object({ pickupLocation: z.string() })),
+    400: errorResponse("Invalid deal ID or pickup location."),
+    404: errorResponse("Deal not found."),
+    409: errorResponse("The deal is closed or the cocoa has already been collected."),
+    ...verifiedActorErrors,
+  },
+});
+
+routes.openapi(
+  savePickupLocationRoute,
+  async (c) => {
+  const { dealId } = c.req.valid("param");
+  const { pickupLocation } = c.req.valid("json");
 
   return withVerifiedActor(c, ["farmer"], async (db, actor) => {
     const result = await db.transaction(async (tx) => {
@@ -160,7 +269,7 @@ routes.post("/api/deals/:dealId/pickup-location", async (c) => {
         .from(deals)
         .innerJoin(farmerProfile, eq(deals.farmerId, farmerProfile.id))
         .where(and(
-          eq(deals.id, dealId.data),
+          eq(deals.id, dealId),
           eq(farmerProfile.authUserId, actor.id),
         ))
         .for("update");
@@ -169,7 +278,7 @@ routes.post("/api/deals/:dealId/pickup-location", async (c) => {
       // The driver has already been there; changing directions now would only mislead the admin.
       if (deal.collectedOn) return { kind: "collected" as const };
 
-      await tx.update(deals).set({ pickupLocation: parsed.data.pickupLocation }).where(eq(deals.id, deal.id));
+      await tx.update(deals).set({ pickupLocation }).where(eq(deals.id, deal.id));
       await tx.insert(offerEvents).values({
         offerId: deal.offerId,
         eventType: deal.pickupLocation ? "pickup_location_updated" : "pickup_location_provided",
@@ -186,9 +295,11 @@ routes.post("/api/deals/:dealId/pickup-location", async (c) => {
     if (result.kind === "collected") {
       return c.json({ error: "Your cocoa has already been collected, so the pickup location can no longer be changed." }, 409);
     }
-    return c.json({ pickupLocation: parsed.data.pickupLocation });
+    return c.json({ pickupLocation }, 200);
   });
-});
+  },
+  validationHook({ message: "Enter a pickup location between 5 and 500 characters.", fields: false }),
+);
 
 /**
  * Today's published cocoa price, row-locked so a price republish can't slip
@@ -268,7 +379,7 @@ async function checkQuote(tx: Transaction, profileId: string, input: OfferInput,
   return { kind: "ok" as const, price, pickupLocation: pickup.pickupLocation };
 }
 
-function quoteProblemResponse(c: Context<{ Bindings: CloudflareBindings }>, problem: QuoteProblem) {
+function quoteProblemResponse(c: ApiContext, problem: QuoteProblem) {
   switch (problem.kind) {
     case "cocoa_missing":
       return c.json({ error: "The Cocoa commodity has not been seeded." }, 500);
@@ -296,31 +407,12 @@ function quoteProblemResponse(c: Context<{ Bindings: CloudflareBindings }>, prob
   }
 }
 
-/** Reads and validates a quote body; returns the error response instead when it is invalid. */
-async function parseOfferBody(c: Context<{ Bindings: CloudflareBindings }>) {
-  let body: unknown;
-  try {
-    body = await c.req.json();
-  } catch {
-    return { response: c.json({ error: "Request body must be valid JSON." }, 400) };
-  }
-
-  const parsed = submitOfferSchema.safeParse(body);
-  if (!parsed.success) {
-    return {
-      response: c.json(
-        { error: "Quote details are invalid.", fields: parsed.error.flatten().fieldErrors },
-        400,
-      ),
-    };
-  }
-
-  if (Boolean(parsed.data.pickupAddressId) === Boolean(parsed.data.newPickupAddress)) {
-    return { response: c.json({ error: "Choose one pickup address for this quote." }, 400) };
-  }
-
-  return { input: parsed.data };
+/** A quote names exactly one pickup address: a saved one or a new one. */
+function hasOnePickupAddress(input: OfferInput) {
+  return Boolean(input.pickupAddressId) !== Boolean(input.newPickupAddress);
 }
+
+const quoteValidationHook = validationHook({ message: "Quote details are invalid." });
 
 /** The quote fields as stored in the audit trail. */
 function quoteEventValues(input: OfferInput, quantityKg: string, pickupLocation: string) {
@@ -336,10 +428,30 @@ function quoteEventValues(input: OfferInput, quantityKg: string, pickupLocation:
   };
 }
 
-routes.post("/api/offers", async (c) => {
-  const parsed = await parseOfferBody(c);
-  if (!parsed.input) return parsed.response;
-  const input = parsed.input;
+// ---------- Submit and revise ----------
+
+const submitOfferRoute = createRoute({
+  method: "post",
+  path: "/api/offers",
+  tags: ["Offers"],
+  summary: "Submit a cocoa quote at or above today's base price",
+  description:
+    "Give exactly one of pickupAddressId or newPickupAddress. A new address is also saved for next time. The quote expires at the end of the business day.",
+  request: { body: jsonBody(submitOfferSchema) },
+  responses: {
+    201: jsonResponse("The submitted quote.", z.object({ offer: offerSchema })),
+    ...quoteProblemResponses,
+    ...verifiedActorErrors,
+  },
+});
+
+routes.openapi(
+  submitOfferRoute,
+  async (c) => {
+  const input = c.req.valid("json");
+  if (!hasOnePickupAddress(input)) {
+    return c.json({ error: "Choose one pickup address for this quote." }, 400);
+  }
 
   return withVerifiedActor(c, ["farmer"], async (db, actor) => {
     const businessDate = getBusinessDate();
@@ -417,18 +529,46 @@ routes.post("/api/offers", async (c) => {
       throw error;
     }
   });
-});
+  },
+  quoteValidationHook,
+);
 
 // The farmer can change any detail of their open quote until the buying team decides.
 // A revised quote goes back to "pending", which is how a quote flagged by a price
 // increase gets unstuck. It keeps its original expiry (end of the business day).
-routes.post("/api/offers/:offerId/revise", async (c) => {
-  const offerId = z.string().uuid().safeParse(c.req.param("offerId"));
-  if (!offerId.success) return c.json({ error: "Invalid quote ID." }, 400);
+const reviseOfferRoute = createRoute({
+  method: "post",
+  path: "/api/offers/{offerId}/revise",
+  tags: ["Offers"],
+  summary: "Change an open quote",
+  description:
+    "Allowed until the buying team decides. The revised quote goes back to pending and keeps its original expiry.",
+  request: {
+    params: z.object({
+      offerId: z.uuid({ error: "Invalid quote ID." }).openapi({ param: { name: "offerId", in: "path" } }),
+    }),
+    body: jsonBody(submitOfferSchema),
+  },
+  responses: {
+    200: jsonResponse("The revised quote.", z.object({ offer: offerSchema })),
+    ...quoteProblemResponses,
+    404: errorResponse("Quote not found."),
+    409: errorResponse(
+      "The quote has already been decided, no price is published today, the saved address is gone, or the address limit is reached.",
+    ),
+    410: errorResponse("The quote expired at the end of the day."),
+    ...verifiedActorErrors,
+  },
+});
 
-  const parsed = await parseOfferBody(c);
-  if (!parsed.input) return parsed.response;
-  const input = parsed.input;
+routes.openapi(
+  reviseOfferRoute,
+  async (c) => {
+  const { offerId } = c.req.valid("param");
+  const input = c.req.valid("json");
+  if (!hasOnePickupAddress(input)) {
+    return c.json({ error: "Choose one pickup address for this quote." }, 400);
+  }
 
   return withVerifiedActor(c, ["farmer"], async (db, actor) => {
     const businessDate = getBusinessDate();
@@ -452,7 +592,7 @@ routes.post("/api/offers/:offerId/revise", async (c) => {
         })
         .from(offers)
         .innerJoin(farmerProfile, eq(offers.farmerId, farmerProfile.id))
-        .where(and(eq(offers.id, offerId.data), eq(farmerProfile.authUserId, actor.id)))
+        .where(and(eq(offers.id, offerId), eq(farmerProfile.authUserId, actor.id)))
         .for("update", { of: offers });
       if (!offer) return { kind: "missing" as const };
       if (offer.status !== "pending" && offer.status !== "invalid_needs_revision") {
@@ -521,8 +661,10 @@ routes.post("/api/offers/:offerId/revise", async (c) => {
       return c.json({ error: "This quote expired at the end of the day. Make a new offer instead." }, 410);
     }
     if (result.kind !== "revised") return quoteProblemResponse(c, result);
-    return c.json({ offer: result.offer });
+    return c.json({ offer: result.offer }, 200);
   });
-});
+  },
+  quoteValidationHook,
+);
 
 export default routes;

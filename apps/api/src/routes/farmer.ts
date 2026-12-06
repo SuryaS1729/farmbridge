@@ -1,7 +1,5 @@
+import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { and, asc, desc, eq, sql } from "drizzle-orm";
-import { Hono } from "hono";
-import type { Context } from "hono";
-import { z } from "zod";
 
 import { farmerAddresses, farmerProfile, user } from "../db/schema";
 import {
@@ -17,9 +15,17 @@ import {
   saveAddressSchema,
 } from "../validation/farmer-address";
 import { saveFarmerProfileSchema } from "../validation/farmer-profile";
+import {
+  decimalString,
+  errorResponse,
+  jsonBody,
+  jsonResponse,
+  timestamp,
+  validationHook,
+  verifiedActorErrors,
+} from "../openapi/common";
 
-const routes = new Hono<{ Bindings: CloudflareBindings }>();
-type ApiContext = Context<{ Bindings: CloudflareBindings }>;
+const routes = new OpenAPIHono<{ Bindings: CloudflareBindings }>();
 
 const profileColumns = {
   aadhaarName: farmerProfile.aadhaarName,
@@ -30,23 +36,55 @@ const profileColumns = {
   onboardedAt: farmerProfile.onboardedAt,
 };
 
-const addressIdSchema = z.string().uuid();
+// ---------- Schemas ----------
 
-async function readJson(c: ApiContext) {
-  return c.req.json().catch(() => null);
-}
+const farmerProfileSchema = z
+  .object({
+    aadhaarName: z.string().nullable(),
+    village: z.string().nullable(),
+    mandal: z.string().nullable(),
+    farmSizeAcres: decimalString.nullable(),
+    cocoaTreeCount: z.number().int().nullable(),
+    onboardedAt: timestamp.nullable(),
+  })
+  .openapi("FarmerProfile", {
+    description: "Fields are null for profiles created before onboarding collected them.",
+  });
 
-function validationError(c: ApiContext, error: z.ZodError, fallback: string) {
-  return c.json(
-    {
-      error: error.issues[0]?.message ?? fallback,
-      fields: error.flatten().fieldErrors,
-    },
-    400,
-  );
-}
+const farmerAddressSchema = z
+  .object({
+    id: z.uuid(),
+    label: z.string(),
+    address: z.string(),
+    isDefault: z.boolean(),
+    createdAt: timestamp,
+  })
+  .openapi("FarmerAddress");
 
-routes.get("/api/farmer/profile", (c) =>
+const addressIdParams = z.object({
+  addressId: z.uuid({ error: "Invalid address ID." }).openapi({ param: { name: "addressId", in: "path" } }),
+});
+
+const addressNotFound = errorResponse("Address not found.");
+const invalidAddress = errorResponse("Invalid address ID or address details.");
+
+// ---------- Profile ----------
+
+const getProfileRoute = createRoute({
+  method: "get",
+  path: "/api/farmer/profile",
+  tags: ["Farmer"],
+  summary: "The signed-in farmer's onboarding details",
+  responses: {
+    200: jsonResponse(
+      "The profile, or null before onboarding.",
+      z.object({ profile: farmerProfileSchema.nullable(), onboarded: z.boolean() }),
+    ),
+    ...verifiedActorErrors,
+  },
+});
+
+routes.openapi(getProfileRoute, (c) =>
   withVerifiedActor(c, ["farmer"], async (db, actor) => {
     const [profile] = await db
       .select(profileColumns)
@@ -57,18 +95,32 @@ routes.get("/api/farmer/profile", (c) =>
     return c.json({
       profile: profile ?? null,
       onboarded: Boolean(profile?.onboardedAt),
-    });
+    }, 200);
   }),
 );
 
-routes.post("/api/farmer/profile", (c) =>
-  withVerifiedActor(c, ["farmer"], async (db, actor) => {
-    const parsed = saveFarmerProfileSchema.safeParse(await readJson(c));
-    if (!parsed.success) {
-      return validationError(c, parsed.error, "Check the farm details.");
-    }
+const saveProfileRoute = createRoute({
+  method: "post",
+  path: "/api/farmer/profile",
+  tags: ["Farmer"],
+  summary: "Save the farmer's onboarding details",
+  description: "Also replaces the account's placeholder name with the name as on Aadhaar.",
+  request: { body: jsonBody(saveFarmerProfileSchema) },
+  responses: {
+    200: jsonResponse(
+      "The saved profile.",
+      z.object({ profile: farmerProfileSchema, onboarded: z.boolean() }),
+    ),
+    400: errorResponse("Invalid farm details."),
+    ...verifiedActorErrors,
+  },
+});
 
-    const details = parsed.data;
+routes.openapi(
+  saveProfileRoute,
+  (c) =>
+  withVerifiedActor(c, ["farmer"], async (db, actor) => {
+    const details = c.req.valid("json");
     const now = new Date();
 
     const profile = await db.transaction(async (tx) => {
@@ -95,11 +147,26 @@ routes.post("/api/farmer/profile", (c) =>
       return saved;
     });
 
-    return c.json({ profile, onboarded: true });
+    return c.json({ profile, onboarded: true }, 200);
   }),
+  validationHook(),
 );
 
-routes.get("/api/farmer/addresses", (c) =>
+// ---------- Addresses ----------
+
+const listAddressesRoute = createRoute({
+  method: "get",
+  path: "/api/farmer/addresses",
+  tags: ["Farmer"],
+  summary: "The farmer's saved pickup addresses",
+  description: "Default address first, then oldest first.",
+  responses: {
+    200: jsonResponse("Saved addresses.", z.object({ addresses: z.array(farmerAddressSchema) })),
+    ...verifiedActorErrors,
+  },
+});
+
+routes.openapi(listAddressesRoute, (c) =>
   withVerifiedActor(c, ["farmer"], async (db, actor) => {
     const addresses = await db
       .select(addressColumns)
@@ -108,20 +175,33 @@ routes.get("/api/farmer/addresses", (c) =>
       .where(eq(farmerProfile.authUserId, actor.id))
       .orderBy(desc(farmerAddresses.isDefault), asc(farmerAddresses.createdAt));
 
-    return c.json({ addresses });
+    return c.json({ addresses }, 200);
   }),
 );
 
-routes.post("/api/farmer/addresses", (c) =>
-  withVerifiedActor(c, ["farmer"], async (db, actor) => {
-    const parsed = createAddressSchema.safeParse(await readJson(c));
-    if (!parsed.success) {
-      return validationError(c, parsed.error, "Check the address.");
-    }
+const createAddressRoute = createRoute({
+  method: "post",
+  path: "/api/farmer/addresses",
+  tags: ["Farmer"],
+  summary: "Save a new pickup address",
+  description: `The first address always becomes the default. Up to ${MAX_ADDRESSES_PER_FARMER} addresses.`,
+  request: { body: jsonBody(createAddressSchema) },
+  responses: {
+    201: jsonResponse("The saved address.", z.object({ address: farmerAddressSchema })),
+    400: errorResponse("Invalid address details."),
+    409: errorResponse("The farmer already has the maximum number of addresses."),
+    ...verifiedActorErrors,
+  },
+});
 
+routes.openapi(
+  createAddressRoute,
+  (c) =>
+  withVerifiedActor(c, ["farmer"], async (db, actor) => {
+    const input = c.req.valid("json");
     const address = await db.transaction(async (tx) => {
       const farmerId = await ensureFarmerProfileId(tx, actor.id);
-      return createFarmerAddress(tx, farmerId, parsed.data);
+      return createFarmerAddress(tx, farmerId, input);
     });
 
     if (!address) {
@@ -132,45 +212,76 @@ routes.post("/api/farmer/addresses", (c) =>
     }
     return c.json({ address }, 201);
   }),
+  validationHook(),
 );
 
-routes.patch("/api/farmer/addresses/:addressId", (c) =>
-  withVerifiedActor(c, ["farmer"], async (db, actor) => {
-    const addressId = addressIdSchema.safeParse(c.req.param("addressId"));
-    if (!addressId.success) return c.json({ error: "Invalid address ID." }, 400);
+const updateAddressRoute = createRoute({
+  method: "patch",
+  path: "/api/farmer/addresses/{addressId}",
+  tags: ["Farmer"],
+  summary: "Rename or edit a saved address",
+  request: { params: addressIdParams, body: jsonBody(saveAddressSchema) },
+  responses: {
+    200: jsonResponse("The updated address.", z.object({ address: farmerAddressSchema })),
+    400: invalidAddress,
+    404: addressNotFound,
+    ...verifiedActorErrors,
+  },
+});
 
-    const parsed = saveAddressSchema.safeParse(await readJson(c));
-    if (!parsed.success) {
-      return validationError(c, parsed.error, "Check the address.");
-    }
+routes.openapi(
+  updateAddressRoute,
+  (c) =>
+  withVerifiedActor(c, ["farmer"], async (db, actor) => {
+    const { addressId } = c.req.valid("param");
+    const details = c.req.valid("json");
 
     const [address] = await db
       .update(farmerAddresses)
-      .set({ label: parsed.data.label, address: parsed.data.address })
+      .set({ label: details.label, address: details.address })
       .where(
         and(
-          eq(farmerAddresses.id, addressId.data),
+          eq(farmerAddresses.id, addressId),
           sql`${farmerAddresses.farmerId} = (select ${farmerProfile.id} from ${farmerProfile} where ${farmerProfile.authUserId} = ${actor.id})`,
         ),
       )
       .returning(addressColumns);
 
     if (!address) return c.json({ error: "Address not found." }, 404);
-    return c.json({ address });
+    return c.json({ address }, 200);
   }),
+  validationHook(),
 );
 
-routes.post("/api/farmer/addresses/:addressId/default", (c) =>
+const setDefaultAddressRoute = createRoute({
+  method: "post",
+  path: "/api/farmer/addresses/{addressId}/default",
+  tags: ["Farmer"],
+  summary: "Make a saved address the default",
+  request: { params: addressIdParams },
+  responses: {
+    200: jsonResponse(
+      "The address is now the default.",
+      z.object({ id: z.uuid(), isDefault: z.boolean() }),
+    ),
+    400: errorResponse("Invalid address ID."),
+    404: addressNotFound,
+    ...verifiedActorErrors,
+  },
+});
+
+routes.openapi(
+  setDefaultAddressRoute,
+  (c) =>
   withVerifiedActor(c, ["farmer"], async (db, actor) => {
-    const addressId = addressIdSchema.safeParse(c.req.param("addressId"));
-    if (!addressId.success) return c.json({ error: "Invalid address ID." }, 400);
+    const { addressId } = c.req.valid("param");
 
     const found = await db.transaction(async (tx) => {
       const [target] = await tx
         .select({ id: farmerAddresses.id, farmerId: farmerAddresses.farmerId })
         .from(farmerAddresses)
         .innerJoin(farmerProfile, eq(farmerAddresses.farmerId, farmerProfile.id))
-        .where(and(eq(farmerAddresses.id, addressId.data), eq(farmerProfile.authUserId, actor.id)))
+        .where(and(eq(farmerAddresses.id, addressId), eq(farmerProfile.authUserId, actor.id)))
         .for("update");
       if (!target) return false;
 
@@ -186,14 +297,35 @@ routes.post("/api/farmer/addresses/:addressId/default", (c) =>
     });
 
     if (!found) return c.json({ error: "Address not found." }, 404);
-    return c.json({ id: addressId.data, isDefault: true });
+    return c.json({ id: addressId, isDefault: true }, 200);
   }),
+  validationHook(),
 );
 
-routes.delete("/api/farmer/addresses/:addressId", (c) =>
+const deleteAddressRoute = createRoute({
+  method: "delete",
+  path: "/api/farmer/addresses/{addressId}",
+  tags: ["Farmer"],
+  summary: "Delete a saved address",
+  description:
+    "Quotes and deals keep their own copy of the address. Deleting the default promotes the newest remaining address.",
+  request: { params: addressIdParams },
+  responses: {
+    200: jsonResponse(
+      "The address was deleted.",
+      z.object({ id: z.uuid(), deleted: z.boolean() }),
+    ),
+    400: errorResponse("Invalid address ID."),
+    404: addressNotFound,
+    ...verifiedActorErrors,
+  },
+});
+
+routes.openapi(
+  deleteAddressRoute,
+  (c) =>
   withVerifiedActor(c, ["farmer"], async (db, actor) => {
-    const addressId = addressIdSchema.safeParse(c.req.param("addressId"));
-    if (!addressId.success) return c.json({ error: "Invalid address ID." }, 400);
+    const { addressId } = c.req.valid("param");
 
     // Quotes and deals keep their own copy of the address, so deleting a
     // saved address never changes where an existing pickup goes.
@@ -206,7 +338,7 @@ routes.delete("/api/farmer/addresses/:addressId", (c) =>
         })
         .from(farmerAddresses)
         .innerJoin(farmerProfile, eq(farmerAddresses.farmerId, farmerProfile.id))
-        .where(and(eq(farmerAddresses.id, addressId.data), eq(farmerProfile.authUserId, actor.id)))
+        .where(and(eq(farmerAddresses.id, addressId), eq(farmerProfile.authUserId, actor.id)))
         .for("update");
       if (!target) return false;
 
@@ -218,8 +350,9 @@ routes.delete("/api/farmer/addresses/:addressId", (c) =>
     });
 
     if (!found) return c.json({ error: "Address not found." }, 404);
-    return c.json({ id: addressId.data, deleted: true });
+    return c.json({ id: addressId, deleted: true }, 200);
   }),
+  validationHook(),
 );
 
 export default routes;

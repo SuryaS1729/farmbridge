@@ -11,7 +11,14 @@ import {
   quintalPriceToKilogramPrice,
 } from "../validation/quotes";
 import { commodities, dailyPrices, offers, priceRevisions } from "../db/schema";
-import { decimalString, isoDate, verifiedActorErrors } from "../openapi/common";
+import {
+  decimalString,
+  errorResponse,
+  isoDate,
+  jsonResponse,
+  validationHook,
+  verifiedActorErrors,
+} from "../openapi/common";
 
 const routes = new OpenAPIHono<{ Bindings: CloudflareBindings }>();
 
@@ -36,10 +43,7 @@ const getTodayPriceRoute = createRoute({
   tags: ["Prices"],
   summary: "Today's published cocoa base price",
   responses: {
-    200: {
-      description: "Today's business date and price, if published.",
-      content: { "application/json": { schema: todayPriceSchema } },
-    },
+    200: jsonResponse("Today's business date and price, if published.", todayPriceSchema),
     ...verifiedActorErrors,
   },
 });
@@ -79,7 +83,6 @@ routes.openapi(getTodayPriceRoute, (c) =>
 
 // How far back each price-history range reaches, in days (today included).
 const HISTORY_RANGE_DAYS = { week: 7, month: 30, year: 365 } as const;
-type HistoryRange = keyof typeof HISTORY_RANGE_DAYS;
 
 function daysBefore(isoDate: string, days: number) {
   const date = new Date(`${isoDate}T00:00:00Z`);
@@ -87,36 +90,65 @@ function daysBefore(isoDate: string, days: number) {
   return date.toISOString().slice(0, 10);
 }
 
-/** Published cocoa prices for the last week, month or year, oldest first. Days with no price are left out. */
-routes.get("/api/prices/history", async (c) => {
-  const range = c.req.query("range") ?? "month";
-  if (!(range in HISTORY_RANGE_DAYS)) {
-    return c.json({ error: "range must be week, month or year." }, 400);
-  }
+const historyRangeSchema = z
+  .enum(["week", "month", "year"], { error: "range must be week, month or year." })
+  .openapi("PriceHistoryRange");
 
-  return withVerifiedActor(c, ["farmer", "admin"], async (db) => {
-    const businessDate = getBusinessDate();
-    const from = daysBefore(businessDate, HISTORY_RANGE_DAYS[range as HistoryRange] - 1);
-    const points = await db
-      .select({
-        businessDate: dailyPrices.businessDate,
-        basePricePerKg: dailyPrices.basePricePerKg,
-      })
-      .from(dailyPrices)
-      .innerJoin(commodities, eq(dailyPrices.commodityId, commodities.id))
-      .where(
-        and(
-          eq(commodities.name, "Cocoa"),
-          eq(dailyPrices.status, "published"),
-          gte(dailyPrices.businessDate, from),
-          lte(dailyPrices.businessDate, businessDate),
-        ),
-      )
-      .orderBy(asc(dailyPrices.businessDate));
+const priceHistorySchema = z
+  .object({
+    range: historyRangeSchema,
+    from: isoDate,
+    to: isoDate,
+    points: z.array(z.object({ businessDate: isoDate, basePricePerKg: decimalString })),
+  })
+  .openapi("PriceHistory");
 
-    return c.json({ range, from, to: businessDate, points });
-  });
+const getPriceHistoryRoute = createRoute({
+  method: "get",
+  path: "/api/prices/history",
+  tags: ["Prices"],
+  summary: "Published cocoa prices for the last week, month or year",
+  description: "Oldest first. Days with no published price are left out.",
+  request: {
+    query: z.object({ range: historyRangeSchema.default("month") }),
+  },
+  responses: {
+    200: jsonResponse("Prices in the range.", priceHistorySchema),
+    400: errorResponse("Unknown range."),
+    ...verifiedActorErrors,
+  },
 });
+
+routes.openapi(
+  getPriceHistoryRoute,
+  (c) => {
+    const { range } = c.req.valid("query");
+
+    return withVerifiedActor(c, ["farmer", "admin"], async (db) => {
+      const businessDate = getBusinessDate();
+      const from = daysBefore(businessDate, HISTORY_RANGE_DAYS[range] - 1);
+      const points = await db
+        .select({
+          businessDate: dailyPrices.businessDate,
+          basePricePerKg: dailyPrices.basePricePerKg,
+        })
+        .from(dailyPrices)
+        .innerJoin(commodities, eq(dailyPrices.commodityId, commodities.id))
+        .where(
+          and(
+            eq(commodities.name, "Cocoa"),
+            eq(dailyPrices.status, "published"),
+            gte(dailyPrices.businessDate, from),
+            lte(dailyPrices.businessDate, businessDate),
+          ),
+        )
+        .orderBy(asc(dailyPrices.businessDate));
+
+      return c.json({ range, from, to: businessDate, points }, 200);
+    });
+  },
+  validationHook(),
+);
 
 routes.post("/api/admin/prices/today", async (c) => {
   let body: unknown;

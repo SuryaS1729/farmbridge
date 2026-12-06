@@ -1,7 +1,5 @@
+import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { and, desc, eq } from "drizzle-orm";
-import { Hono } from "hono";
-import type { Context } from "hono";
-import { z } from "zod";
 
 import {
   farmerBankDetailEvents,
@@ -16,15 +14,22 @@ import {
   importBankDetailsKey,
 } from "../lib/bank-details-crypto";
 import { ensureFarmerProfileId } from "../lib/farmer-addresses";
-import { withVerifiedActor } from "../lib/with-verified-actor";
+import { type ApiContext, withVerifiedActor } from "../lib/with-verified-actor";
+import {
+  errorResponse,
+  jsonBody,
+  jsonResponse,
+  timestamp,
+  validationHook,
+  verifiedActorErrors,
+} from "../openapi/common";
 import { saveBankDetailsSchema } from "../validation/bank-details";
 
 // All access to farmer bank details lives in this file. Request bodies here
 // carry full account numbers, so nothing in this file logs a body or a
 // decrypted value.
 
-const routes = new Hono<{ Bindings: CloudflareBindings }>();
-type ApiContext = Context<{ Bindings: CloudflareBindings }>;
+const routes = new OpenAPIHono<{ Bindings: CloudflareBindings }>();
 
 /** Everything except the full account number. */
 const maskedColumns = {
@@ -56,7 +61,35 @@ const keyMissingResponse = (c: ApiContext) =>
 
 // ---------- Farmer: their own details ----------
 
-routes.get("/api/farmer/bank-details", (c) =>
+const maskedBankDetailsSchema = z
+  .object({
+    accountHolderName: z.string(),
+    accountNumberLast4: z.string().length(4),
+    ifsc: z.string().length(11),
+    bankName: z.string().nullable(),
+    branchName: z.string().nullable(),
+    upiId: z.string().nullable(),
+    updatedAt: timestamp,
+  })
+  .openapi("MaskedBankDetails", {
+    description: "Bank details without the full account number, which is never sent back.",
+  });
+
+const getBankDetailsRoute = createRoute({
+  method: "get",
+  path: "/api/farmer/bank-details",
+  tags: ["Farmer"],
+  summary: "The farmer's bank details, masked",
+  responses: {
+    200: jsonResponse(
+      "The masked details, or null if none are saved.",
+      z.object({ bankDetails: maskedBankDetailsSchema.nullable() }),
+    ),
+    ...verifiedActorErrors,
+  },
+});
+
+routes.openapi(getBankDetailsRoute, (c) =>
   withVerifiedActor(c, ["farmer"], async (db, actor) => {
     const [bankDetails] = await db
       .select(maskedColumns)
@@ -65,29 +98,38 @@ routes.get("/api/farmer/bank-details", (c) =>
       .where(eq(farmerProfile.authUserId, actor.id))
       .limit(1);
 
-    return c.json({ bankDetails: bankDetails ?? null });
+    return c.json({ bankDetails: bankDetails ?? null }, 200);
   }),
 );
 
 // Saves or replaces the farmer's bank details. The full account number is
 // never sent back; the farmer sees only the last four digits afterwards.
-routes.post("/api/farmer/bank-details", (c) =>
-  withVerifiedActor(c, ["farmer"], async (db, actor) => {
-    const parsed = saveBankDetailsSchema.safeParse(await c.req.json().catch(() => null));
-    if (!parsed.success) {
-      return c.json(
-        {
-          error: parsed.error.issues[0]?.message ?? "Check the bank details.",
-          fields: parsed.error.flatten().fieldErrors,
-        },
-        400,
-      );
-    }
+const saveBankDetailsRoute = createRoute({
+  method: "post",
+  path: "/api/farmer/bank-details",
+  tags: ["Farmer"],
+  summary: "Save or replace the farmer's bank details",
+  description: "The account number is stored encrypted. Spaces and dashes in it are removed.",
+  request: { body: jsonBody(saveBankDetailsSchema) },
+  responses: {
+    200: jsonResponse(
+      "The saved details, masked.",
+      z.object({ bankDetails: maskedBankDetailsSchema }),
+    ),
+    400: errorResponse("Invalid bank details."),
+    503: errorResponse("Bank details are not available right now."),
+    ...verifiedActorErrors,
+  },
+});
 
+routes.openapi(
+  saveBankDetailsRoute,
+  (c) =>
+  withVerifiedActor(c, ["farmer"], async (db, actor) => {
     const key = await loadKey(c);
     if (!key) return keyMissingResponse(c);
 
-    const { accountNumber, ...rest } = parsed.data;
+    const { accountNumber, ...rest } = c.req.valid("json");
     const last4 = accountNumber.slice(-4);
 
     const bankDetails = await db.transaction(async (tx) => {
@@ -127,8 +169,9 @@ routes.post("/api/farmer/bank-details", (c) =>
       return saved;
     });
 
-    return c.json({ bankDetails });
+    return c.json({ bankDetails }, 200);
   }),
+  validationHook(),
 );
 
 // ---------- Admin: view masked, reveal on request ----------

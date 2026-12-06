@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { cors } from "hono/cors";
+import { HTTPException } from "hono/http-exception";
 import { createDb } from "./db/client";
 import { createAuth } from "./auth";
 import adminRoutes from "./routes/admin";
@@ -20,6 +21,20 @@ app.use(
     credentials: true,
   }),
 );
+
+// OpenAPI routes parse JSON bodies before the handler runs. Send a body that
+// isn't JSON back in the same { error } shape as every other API error.
+app.onError((error, c) => {
+  if (error instanceof HTTPException) {
+    if (error.status === 400 && error.message.startsWith("Malformed JSON")) {
+      return c.json({ error: "Request body must be valid JSON." }, 400);
+    }
+    return error.getResponse();
+  }
+
+  console.error(error);
+  return c.text("Internal Server Error", 500);
+});
 
 app.route("/", priceRoutes);
 app.route("/", offerRoutes);

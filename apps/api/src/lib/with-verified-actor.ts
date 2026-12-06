@@ -4,7 +4,7 @@ import { createAuth } from "../auth";
 import { createDb } from "../db/client";
 
 // Any route's context: plain Hono routes and OpenAPI routes (which carry validated input) both fit.
-type ApiContext = Context<{ Bindings: CloudflareBindings }, any, any>;
+export type ApiContext = Context<{ Bindings: CloudflareBindings }, any, any>;
 type AuthDatabase = ReturnType<typeof createDb>["db"];
 type Role = "farmer" | "admin";
 
