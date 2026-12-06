@@ -64,6 +64,10 @@ export type AdminDeal = FarmerDetails & {
   acceptedWeightQuintals: string | null
   inspectionNotes: string | null
   inspectedAt: string | null
+  /** The farmer's account to pay into. Null only for deals made before quotes named one. */
+  bankDetailId: string | null
+  bankAccountLabel: string | null
+  bankAccountLast4: string | null
   /** Newest first, voided ones included. */
   payments: DealPayment[]
 } & PaymentSummary

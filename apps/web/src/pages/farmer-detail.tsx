@@ -2,7 +2,7 @@ import { ArrowLeftIcon } from '@phosphor-icons/react'
 import { Link, useParams } from '@tanstack/react-router'
 import { queryOptions, useQuery } from '@tanstack/react-query'
 
-import { BankDetailsPanel } from '@/components/bank-details-panel'
+import { FarmerBankAccounts } from '@/components/bank-details-panel'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -234,11 +234,13 @@ export function FarmerDetailPage() {
 
               <Card>
                 <CardHeader>
-                  <CardTitle className="text-lg">Bank details</CardTitle>
-                  <CardDescription>Where to send this farmer’s payments.</CardDescription>
+                  <CardTitle className="text-lg">Bank accounts</CardTitle>
+                  <CardDescription>
+                    The farmer picks one of these for each quote. Each deal is paid into the one it names.
+                  </CardDescription>
                 </CardHeader>
                 <CardContent>
-                  <BankDetailsPanel farmerUserId={farmer.userId} />
+                  <FarmerBankAccounts farmerUserId={farmer.userId} />
                 </CardContent>
               </Card>
             </div>

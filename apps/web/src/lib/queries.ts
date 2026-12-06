@@ -15,7 +15,8 @@ export const queryClient = new QueryClient({
 export const queryKeys = {
   farmers: ['farmers'] as const,
   farmer: (farmerId: string) => ['farmers', farmerId] as const,
-  farmerBankDetails: (farmerId: string) => ['farmers', farmerId, 'bankDetails'] as const,
+  farmerBankAccounts: (farmerId: string) => ['farmers', farmerId, 'bankAccounts'] as const,
+  bankAccount: (bankDetailId: string) => ['bankAccounts', bankDetailId] as const,
   /** Prefix for today's price and every history range; invalidate after publishing. */
   prices: ['price'] as const,
   todayPrice: ['price', 'today'] as const,

@@ -11,6 +11,11 @@ import { toastSuccess } from '@/lib/toast'
 import { useNow } from '@/lib/use-now'
 
 type BankDetails = {
+  id: string
+  label: string
+  isDefault: boolean
+  /** Set when the farmer has since removed it; a deal can still point at it. */
+  removedAt: string | null
   accountHolderName: string
   accountNumberLast4: string
   ifsc: string
@@ -21,7 +26,7 @@ type BankDetails = {
 }
 
 type BankDetailsResponse = {
-  bankDetails: BankDetails | null
+  bankDetails: BankDetails
   /** The last time the farmer replaced details they had already saved. */
   lastChange: { changedAt: string; previousAccountNumberLast4: string | null } | null
 }
@@ -31,13 +36,11 @@ const RECENT_CHANGE_DAYS = 30
 /** A revealed number hides itself again after this long. */
 const REVEAL_SECONDS = 60
 
-function bankDetailsQueryOptions(farmerUserId: string) {
+function bankAccountQueryOptions(bankDetailId: string) {
   return queryOptions({
-    queryKey: queryKeys.farmerBankDetails(farmerUserId),
+    queryKey: queryKeys.bankAccount(bankDetailId),
     queryFn: () =>
-      apiRequest<BankDetailsResponse>(
-        `/api/admin/farmers/${encodeURIComponent(farmerUserId)}/bank-details`,
-      ),
+      apiRequest<BankDetailsResponse>(`/api/admin/bank-details/${encodeURIComponent(bankDetailId)}`),
   })
 }
 
@@ -74,19 +77,26 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 }
 
 /**
- * A farmer's payout details. The full account number is fetched only when the
- * admin presses Show; the API records every reveal. It is kept in this
+ * One of a farmer's saved bank accounts. The full account number is fetched only
+ * when the admin presses Show; the API records every reveal. It is kept in this
  * component's state (never the query cache) and hidden again after a minute.
+ * `showLabel` adds the farmer's name for the account as a heading.
  */
-export function BankDetailsPanel({ farmerUserId }: { farmerUserId: string }) {
-  const detailsQuery = useQuery(bankDetailsQueryOptions(farmerUserId))
+export function BankDetailsPanel({
+  bankDetailId,
+  showLabel = true,
+}: {
+  bankDetailId: string
+  showLabel?: boolean
+}) {
+  const detailsQuery = useQuery(bankAccountQueryOptions(bankDetailId))
   const now = useNow()
   const [revealed, setRevealed] = useState<string | null>(null)
 
   const reveal = useMutation({
     mutationFn: () =>
       apiRequest<{ accountNumber: string }>(
-        `/api/admin/farmers/${encodeURIComponent(farmerUserId)}/bank-details/reveal`,
+        `/api/admin/bank-details/${encodeURIComponent(bankDetailId)}/reveal`,
         { method: 'POST' },
       ),
     onSuccess: (data) => setRevealed(data.accountNumber),
@@ -98,10 +108,10 @@ export function BankDetailsPanel({ farmerUserId }: { farmerUserId: string }) {
     return () => clearTimeout(timer)
   }, [revealed])
 
-  // Never show one farmer's number on another farmer's panel.
-  const [shownFor, setShownFor] = useState(farmerUserId)
-  if (shownFor !== farmerUserId) {
-    setShownFor(farmerUserId)
+  // Never show one account's number on another account's panel.
+  const [shownFor, setShownFor] = useState(bankDetailId)
+  if (shownFor !== bankDetailId) {
+    setShownFor(bankDetailId)
     setRevealed(null)
   }
 
@@ -122,13 +132,6 @@ export function BankDetailsPanel({ farmerUserId }: { farmerUserId: string }) {
   }
 
   const { bankDetails, lastChange } = detailsQuery.data
-  if (!bankDetails) {
-    return (
-      <div className="flex min-h-20 items-center justify-center border border-dashed px-4 text-center text-sm text-muted-foreground">
-        No bank details yet. The farmer adds them in the app under Profile → Payment methods.
-      </div>
-    )
-  }
 
   const recentChange =
     lastChange &&
@@ -136,11 +139,31 @@ export function BankDetailsPanel({ farmerUserId }: { farmerUserId: string }) {
 
   return (
     <div className="grid gap-3">
+      {showLabel ? (
+        <div className="flex items-center gap-2">
+          <h3 className="text-sm font-medium">{bankDetails.label}</h3>
+          {bankDetails.isDefault ? (
+            <span className="text-xs tracking-wide text-muted-foreground uppercase">Default</span>
+          ) : null}
+        </div>
+      ) : null}
+
+      {bankDetails.removedAt ? (
+        <Alert>
+          <WarningIcon aria-hidden />
+          <AlertDescription>
+            The farmer removed this account from their app on{' '}
+            {formatSubmittedAt(bankDetails.removedAt).split(' · ')[0]}. Call them to confirm it still
+            works before you pay.
+          </AlertDescription>
+        </Alert>
+      ) : null}
+
       {recentChange ? (
         <Alert>
           <WarningIcon aria-hidden />
           <AlertDescription>
-            The farmer changed their bank details on {formatSubmittedAt(lastChange.changedAt).split(' · ')[0]}
+            The farmer changed this account on {formatSubmittedAt(lastChange.changedAt).split(' · ')[0]}
             {lastChange.previousAccountNumberLast4 &&
             lastChange.previousAccountNumberLast4 !== bankDetails.accountNumberLast4
               ? ` (the old account ended in ${lastChange.previousAccountNumberLast4})`
@@ -189,13 +212,20 @@ export function BankDetailsPanel({ farmerUserId }: { farmerUserId: string }) {
           <span className="font-mono">{bankDetails.ifsc}</span>
           <CopyButton value={bankDetails.ifsc} what="IFSC" />
         </Row>
-        {bankDetails.bankName || bankDetails.branchName ? (
-          <Row label="Bank">
-            <span className="text-right">
-              {[bankDetails.bankName, bankDetails.branchName].filter(Boolean).join(', ')}
-            </span>
-          </Row>
-        ) : null}
+        <Row label="Bank">
+          {bankDetails.bankName ? (
+            <span className="text-right">{bankDetails.bankName}</span>
+          ) : (
+            <span className="font-normal text-muted-foreground">Not found for this IFSC</span>
+          )}
+        </Row>
+        <Row label="Branch">
+          {bankDetails.branchName ? (
+            <span className="text-right">{bankDetails.branchName}</span>
+          ) : (
+            <span className="font-normal text-muted-foreground">Not found for this IFSC</span>
+          )}
+        </Row>
         <Row label="UPI ID">
           {bankDetails.upiId ? (
             <>
@@ -218,6 +248,55 @@ export function BankDetailsPanel({ farmerUserId }: { farmerUserId: string }) {
         Every time the full number is shown, it is recorded. It hides again after a minute. Last
         updated by the farmer {formatSubmittedAt(bankDetails.updatedAt)}.
       </p>
+    </div>
+  )
+}
+
+type FarmerBankAccountsResponse = { accounts: { id: string }[] }
+
+/** Every account a farmer has saved and not removed, default first, for the farmer page. */
+export function FarmerBankAccounts({ farmerUserId }: { farmerUserId: string }) {
+  const accountsQuery = useQuery({
+    queryKey: queryKeys.farmerBankAccounts(farmerUserId),
+    queryFn: () =>
+      apiRequest<FarmerBankAccountsResponse>(
+        `/api/admin/farmers/${encodeURIComponent(farmerUserId)}/bank-details`,
+      ),
+  })
+
+  if (accountsQuery.isPending) {
+    return <p className="py-4 text-sm text-muted-foreground">Loading bank details…</p>
+  }
+  if (accountsQuery.isError) {
+    return (
+      <Alert variant="destructive">
+        <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+          {getErrorMessage(accountsQuery.error)}
+          <Button size="xs" variant="outline" onClick={() => void accountsQuery.refetch()}>
+            Try again
+          </Button>
+        </AlertDescription>
+      </Alert>
+    )
+  }
+
+  const { accounts } = accountsQuery.data
+  if (accounts.length === 0) {
+    return (
+      <div className="flex min-h-20 items-center justify-center border border-dashed px-4 text-center text-sm text-muted-foreground">
+        No bank accounts yet. The farmer adds one in the app under Profile → Payment methods, or on
+        their next quote.
+      </div>
+    )
+  }
+
+  return (
+    <div className="grid gap-6">
+      {accounts.map((account, index) => (
+        <div key={account.id} className={index > 0 ? 'border-t pt-6' : undefined}>
+          <BankDetailsPanel bankDetailId={account.id} />
+        </div>
+      ))}
     </div>
   )
 }

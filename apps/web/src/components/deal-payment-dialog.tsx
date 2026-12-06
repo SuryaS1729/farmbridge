@@ -278,7 +278,19 @@ export function DealPaymentDialog({
 
             {canPay ? (
               <div className="grid gap-6 md:grid-cols-2">
-                <BankDetailsPanel farmerUserId={deal.farmerUserId} />
+                {deal.bankDetailId ? (
+                  <div className="grid gap-2">
+                    <p className="text-xs tracking-wide text-muted-foreground uppercase">
+                      Pay into the account the farmer chose
+                    </p>
+                    <BankDetailsPanel bankDetailId={deal.bankDetailId} />
+                  </div>
+                ) : (
+                  <div className="flex min-h-20 items-center justify-center border border-dashed px-4 text-center text-sm text-muted-foreground">
+                    No bank account on this deal yet. Ask the farmer to choose one on the deal screen in
+                    the app, under Paid into.
+                  </div>
+                )}
                 <PaymentForm key={deal.id + deal.paidAmount} deal={deal} today={today} onRecorded={onClose} />
               </div>
             ) : null}
