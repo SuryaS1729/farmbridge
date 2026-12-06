@@ -6,6 +6,7 @@ import {
   dailyPrices,
   dealPayments,
   deals,
+  farmerBankDetails,
   farmerAddresses,
   farmerProfile,
   offerEvents,
@@ -304,6 +305,7 @@ routes.post("/api/admin/offers/:offerId/accept", async (c) => {
           readyOn: offer.readyOn,
           // The address sent with the quote becomes the deal's pickup location.
           pickupLocation: offer.pickupLocation,
+          bankDetailId: offer.bankDetailId,
           ...(pickupScheduledOn
             ? { pickupScheduledOn, pickupScheduledAt: now, pickupScheduledBy: actor.id }
             : {}),
@@ -647,6 +649,10 @@ routes.get("/api/admin/deals", async (c) => {
         acceptedWeightKg: deals.acceptedWeightKg,
         inspectionNotes: deals.inspectionNotes,
         inspectedAt: deals.inspectedAt,
+        // Which account the admin pays into; the full number is revealed separately.
+        bankDetailId: deals.bankDetailId,
+        bankAccountLabel: farmerBankDetails.label,
+        bankAccountLast4: farmerBankDetails.accountNumberLast4,
         status: deals.status,
         acceptedAt: deals.acceptedAt,
         // Every matching deal, counted before the limit applies.
@@ -655,6 +661,7 @@ routes.get("/api/admin/deals", async (c) => {
       .from(deals)
       .innerJoin(farmerProfile, eq(deals.farmerId, farmerProfile.id))
       .innerJoin(user, eq(farmerProfile.authUserId, user.id))
+      .leftJoin(farmerBankDetails, eq(farmerBankDetails.id, deals.bankDetailId))
       .where(and(dealStageConditions[stage], q ? farmerSearchCondition(q) : undefined))
       .orderBy(...dealStageOrder[stage], deals.id)
       .limit(100);

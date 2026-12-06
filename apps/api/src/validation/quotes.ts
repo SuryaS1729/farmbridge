@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { saveBankDetailsSchema } from "./bank-details";
 import { saveAddressSchema } from "./farmer-address";
 
 const moneyPattern = /^\d{1,10}(?:\.\d{1,2})?$/;
@@ -37,6 +38,9 @@ const sharedOfferFields = {
   // Exactly one of these is required; the route checks that.
   pickupAddressId: z.string().uuid().optional(),
   newPickupAddress: saveAddressSchema.optional(),
+  // Exactly one of these is required too: the account to be paid into.
+  bankDetailId: z.string().uuid().optional(),
+  newBankDetails: saveBankDetailsSchema.optional(),
   offeredPricePerKg: z.string().regex(moneyPattern, "Enter a price with up to two decimal places."),
   moisturePercent: z.number().finite().min(0).max(100),
   beanCountPer100g: z.number().finite().positive(),

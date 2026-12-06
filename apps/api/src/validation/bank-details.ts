@@ -9,8 +9,15 @@ const optionalText = (max: number, message: string) =>
     .nullable()
     .transform((value) => (value ? value : null));
 
+export const MAX_BANK_ACCOUNTS_PER_FARMER = 5;
+
 export const saveBankDetailsSchema = z
   .object({
+    label: z
+      .string()
+      .trim()
+      .min(1, "Give this account a short name, like SBI savings.")
+      .max(40, "Keep the account name to 40 characters or fewer."),
     accountHolderName: z
       .string()
       .trim()
@@ -51,3 +58,7 @@ export const saveBankDetailsSchema = z
   .strict();
 
 export type SaveBankDetailsInput = z.infer<typeof saveBankDetailsSchema>;
+
+export const createBankDetailsSchema = saveBankDetailsSchema
+  .extend({ isDefault: z.boolean().optional() })
+  .strict();

@@ -121,14 +121,18 @@ export const farmerAddresses = pgTable(
 // Restricted data: where the admin sends a farmer's money. The account number
 // is encrypted by the API before it reaches the database (see
 // lib/bank-details-crypto.ts); only the last four digits are stored in clear.
+// A farmer can save several accounts and picks one on each quote. Removing an
+// account only sets removed_at, so deals already paid into it still point at it.
 export const farmerBankDetails = pgTable(
   "farmer_bank_details",
   {
     id: uuid("id").defaultRandom().primaryKey(),
     farmerId: uuid("farmer_id")
       .notNull()
-      .unique()
       .references(() => farmerProfile.id, { onDelete: "cascade" }),
+    // The farmer's own name for it, e.g. "SBI savings".
+    label: text("label").default("Bank account").notNull(),
+    isDefault: boolean("is_default").default(false).notNull(),
     accountHolderName: text("account_holder_name").notNull(),
     accountNumberEncrypted: text("account_number_encrypted").notNull(),
     accountNumberLast4: char("account_number_last4", { length: 4 }).notNull(),
@@ -136,6 +140,7 @@ export const farmerBankDetails = pgTable(
     bankName: text("bank_name"),
     branchName: text("branch_name"),
     upiId: text("upi_id"),
+    removedAt: timestamp("removed_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()
       .notNull(),
@@ -145,6 +150,18 @@ export const farmerBankDetails = pgTable(
       .notNull(),
   },
   (table) => [
+    check(
+      "farmer_bank_details_label_length_check",
+      sql`length(trim(${table.label})) between 1 and 40`,
+    ),
+    check(
+      "farmer_bank_details_removed_not_default_check",
+      sql`not (${table.isDefault} and ${table.removedAt} is not null)`,
+    ),
+    index("farmer_bank_details_farmer_idx").on(table.farmerId, table.createdAt),
+    uniqueIndex("farmer_bank_details_one_default_idx")
+      .on(table.farmerId)
+      .where(sql`${table.isDefault}`),
     check(
       "farmer_bank_details_holder_name_length_check",
       sql`length(trim(${table.accountHolderName})) between 2 and 100`,
@@ -169,8 +186,10 @@ export const farmerBankDetailEvents = pgTable(
     farmerId: uuid("farmer_id")
       .notNull()
       .references(() => farmerProfile.id, { onDelete: "cascade" }),
+    // Which saved account the event is about.
+    bankDetailId: uuid("bank_detail_id").references(() => farmerBankDetails.id, { onDelete: "cascade" }),
     eventType: text("event_type", {
-      enum: ["created", "updated", "revealed"],
+      enum: ["created", "updated", "revealed", "removed"],
     }).notNull(),
     // For "updated": the previous last four digits, so a changed account
     // can be shown to the admin before a payment goes out.
@@ -186,7 +205,7 @@ export const farmerBankDetailEvents = pgTable(
   (table) => [
     check(
       "farmer_bank_detail_events_event_type_check",
-      sql`${table.eventType} IN ('created', 'updated', 'revealed')`,
+      sql`${table.eventType} IN ('created', 'updated', 'revealed', 'removed')`,
     ),
     check(
       "farmer_bank_detail_events_actor_type_check",
@@ -194,6 +213,10 @@ export const farmerBankDetailEvents = pgTable(
     ),
     index("farmer_bank_detail_events_history_idx").on(
       table.farmerId,
+      table.createdAt.desc(),
+    ),
+    index("farmer_bank_detail_events_account_idx").on(
+      table.bankDetailId,
       table.createdAt.desc(),
     ),
   ],
@@ -317,6 +340,8 @@ export const offers = pgTable(
     // Copy of the farmer's address at submission time. Null only for quotes
     // submitted before addresses were collected with the quote.
     pickupLocation: text("pickup_location"),
+    // The account the farmer chose on the quote to be paid into.
+    bankDetailId: uuid("bank_detail_id").references(() => farmerBankDetails.id),
     status: offerStatus("status").default("pending").notNull(),
     rejectionReason: text("rejection_reason"),
     submittedAt: timestamp("submitted_at", { withTimezone: true })
@@ -413,6 +438,9 @@ export const deals = pgTable(
     beanCountPer100g: numeric("bean_count_per_100g").notNull(),
     readyOn: date("ready_on").notNull(),
     pickupLocation: text("pickup_location"),
+    // The account the admin pays into: copied from the quote at acceptance; the
+    // farmer can switch it until the first payment is recorded.
+    bankDetailId: uuid("bank_detail_id").references(() => farmerBankDetails.id),
     pickupScheduledOn: date("pickup_scheduled_on"),
     pickupScheduledAt: timestamp("pickup_scheduled_at", { withTimezone: true }),
     pickupScheduledBy: text("pickup_scheduled_by").references(() => user.id),

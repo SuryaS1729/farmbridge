@@ -370,6 +370,17 @@
               "$ref": "#/components/schemas/FarmerPayment"
             },
             "description": "Newest first."
+          },
+          "bankAccount": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BankAccountSummary"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the money goes: the deal's account once accepted, otherwise the quote's."
           }
         },
         "required": [
@@ -406,7 +417,8 @@
           "paidAmount",
           "outstandingAmount",
           "paymentStatus",
-          "payments"
+          "payments",
+          "bankAccount"
         ]
       },
       "OfferStatus": {
@@ -481,6 +493,40 @@
           "bank_transfer"
         ]
       },
+      "BankAccountSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "label": {
+            "type": "string"
+          },
+          "accountNumberLast4": {
+            "type": "string",
+            "minLength": 4,
+            "maxLength": 4
+          },
+          "upiId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "removed": {
+            "type": "boolean",
+            "description": "The farmer has since removed it from their saved accounts."
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "accountNumberLast4",
+          "upiId",
+          "removed"
+        ]
+      },
       "Offer": {
         "type": "object",
         "properties": {
@@ -527,6 +573,14 @@
               "null"
             ]
           },
+          "bankDetailId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The account the farmer chose to be paid into."
+          },
           "status": {
             "$ref": "#/components/schemas/OfferStatus"
           },
@@ -567,6 +621,7 @@
           "beanCountPer100g",
           "readyOn",
           "pickupLocation",
+          "bankDetailId",
           "status",
           "rejectionReason",
           "submittedAt",
@@ -679,9 +734,19 @@
           "createdAt"
         ]
       },
-      "MaskedBankDetails": {
+      "MaskedBankAccount": {
         "type": "object",
         "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "label": {
+            "type": "string"
+          },
+          "isDefault": {
+            "type": "boolean"
+          },
           "accountHolderName": {
             "type": "string"
           },
@@ -720,6 +785,9 @@
           }
         },
         "required": [
+          "id",
+          "label",
+          "isDefault",
           "accountHolderName",
           "accountNumberLast4",
           "ifsc",
@@ -728,7 +796,7 @@
           "upiId",
           "updatedAt"
         ],
-        "description": "Bank details without the full account number, which is never sent back."
+        "description": "A saved bank account without the full account number, which is never sent back."
       },
       "AuthError": {
         "type": "object",
@@ -1143,13 +1211,133 @@
         }
       }
     },
+    "/api/deals/{dealId}/bank-details": {
+      "post": {
+        "tags": [
+          "Offers"
+        ],
+        "summary": "Switch which saved bank account an open deal is paid into",
+        "description": "Allowed until the buying team records the first payment.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "dealId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "bankDetailId": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                },
+                "required": [
+                  "bankDetailId"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The deal's account was changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "bankDetailId": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  },
+                  "required": [
+                    "bankDetailId"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid deal or bank account ID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Phone number not verified, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Deal or bank account not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The deal is closed or a payment has already been recorded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The request could not be completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/offers": {
       "post": {
         "tags": [
           "Offers"
         ],
         "summary": "Submit a cocoa quote at or above today's base price",
-        "description": "Give exactly one of pickupAddressId or newPickupAddress. A new address is also saved for next time. The quote expires at the end of the business day.",
+        "description": "Give exactly one of pickupAddressId or newPickupAddress, and exactly one of bankDetailId or newBankDetails. A new address or bank account is also saved for next time. The quote expires at the end of the business day.",
         "requestBody": {
           "required": true,
           "content": {
@@ -1180,6 +1368,59 @@
                         "required": [
                           "label",
                           "address"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "bankDetailId": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "newBankDetails": {
+                        "type": "object",
+                        "properties": {
+                          "label": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 40
+                          },
+                          "accountHolderName": {
+                            "type": "string",
+                            "minLength": 2,
+                            "maxLength": 100
+                          },
+                          "accountNumber": {
+                            "type": "string"
+                          },
+                          "ifsc": {
+                            "type": "string",
+                            "pattern": "^[A-Z]{4}0[A-Z0-9]{6}$"
+                          },
+                          "bankName": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "maxLength": 100
+                          },
+                          "branchName": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "maxLength": 100
+                          },
+                          "upiId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "label",
+                          "accountHolderName",
+                          "accountNumber",
+                          "ifsc"
                         ],
                         "additionalProperties": false
                       },
@@ -1245,6 +1486,59 @@
                         "required": [
                           "label",
                           "address"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "bankDetailId": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "newBankDetails": {
+                        "type": "object",
+                        "properties": {
+                          "label": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 40
+                          },
+                          "accountHolderName": {
+                            "type": "string",
+                            "minLength": 2,
+                            "maxLength": 100
+                          },
+                          "accountNumber": {
+                            "type": "string"
+                          },
+                          "ifsc": {
+                            "type": "string",
+                            "pattern": "^[A-Z]{4}0[A-Z0-9]{6}$"
+                          },
+                          "bankName": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "maxLength": 100
+                          },
+                          "branchName": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "maxLength": 100
+                          },
+                          "upiId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "label",
+                          "accountHolderName",
+                          "accountNumber",
+                          "ifsc"
                         ],
                         "additionalProperties": false
                       },
@@ -1341,7 +1635,7 @@
             }
           },
           "409": {
-            "description": "No price published today, an active quote already exists, the saved address is gone, or the address limit is reached.",
+            "description": "No price published today, an active quote already exists, the saved address or bank account is gone, or a saved-items limit is reached.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1362,6 +1656,16 @@
           },
           "500": {
             "description": "The request could not be completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A new bank account was sent but bank details can't be saved right now.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1421,6 +1725,59 @@
                         "required": [
                           "label",
                           "address"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "bankDetailId": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "newBankDetails": {
+                        "type": "object",
+                        "properties": {
+                          "label": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 40
+                          },
+                          "accountHolderName": {
+                            "type": "string",
+                            "minLength": 2,
+                            "maxLength": 100
+                          },
+                          "accountNumber": {
+                            "type": "string"
+                          },
+                          "ifsc": {
+                            "type": "string",
+                            "pattern": "^[A-Z]{4}0[A-Z0-9]{6}$"
+                          },
+                          "bankName": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "maxLength": 100
+                          },
+                          "branchName": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "maxLength": 100
+                          },
+                          "upiId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "label",
+                          "accountHolderName",
+                          "accountNumber",
+                          "ifsc"
                         ],
                         "additionalProperties": false
                       },
@@ -1486,6 +1843,59 @@
                         "required": [
                           "label",
                           "address"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "bankDetailId": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "newBankDetails": {
+                        "type": "object",
+                        "properties": {
+                          "label": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 40
+                          },
+                          "accountHolderName": {
+                            "type": "string",
+                            "minLength": 2,
+                            "maxLength": 100
+                          },
+                          "accountNumber": {
+                            "type": "string"
+                          },
+                          "ifsc": {
+                            "type": "string",
+                            "pattern": "^[A-Z]{4}0[A-Z0-9]{6}$"
+                          },
+                          "bankName": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "maxLength": 100
+                          },
+                          "branchName": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "maxLength": 100
+                          },
+                          "upiId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "label",
+                          "accountHolderName",
+                          "accountNumber",
+                          "ifsc"
                         ],
                         "additionalProperties": false
                       },
@@ -1592,7 +2002,7 @@
             }
           },
           "409": {
-            "description": "The quote has already been decided, no price is published today, the saved address is gone, or the address limit is reached.",
+            "description": "The quote has already been decided, no price is published today, the saved address or bank account is gone, or a saved-items limit is reached.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1623,6 +2033,16 @@
           },
           "500": {
             "description": "The request could not be completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A new bank account was sent but bank details can't be saved right now.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2295,28 +2715,25 @@
         "tags": [
           "Farmer"
         ],
-        "summary": "The farmer's bank details, masked",
+        "summary": "The farmer's saved bank accounts, masked",
+        "description": "Default first, then oldest first. Removed accounts are left out.",
         "responses": {
           "200": {
-            "description": "The masked details, or null if none are saved.",
+            "description": "Saved accounts.",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "bankDetails": {
-                      "anyOf": [
-                        {
-                          "$ref": "#/components/schemas/MaskedBankDetails"
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ]
+                    "accounts": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/MaskedBankAccount"
+                      }
                     }
                   },
                   "required": [
-                    "bankDetails"
+                    "accounts"
                   ]
                 }
               }
@@ -2358,8 +2775,8 @@
         "tags": [
           "Farmer"
         ],
-        "summary": "Save or replace the farmer's bank details",
-        "description": "The account number is stored encrypted. Spaces and dashes in it are removed.",
+        "summary": "Save a new bank account",
+        "description": "The account number is stored encrypted; spaces and dashes in it are removed. The first account becomes the default. Up to 5 accounts.",
         "requestBody": {
           "required": true,
           "content": {
@@ -2367,6 +2784,169 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "label": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 40
+                  },
+                  "accountHolderName": {
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 100
+                  },
+                  "accountNumber": {
+                    "type": "string"
+                  },
+                  "ifsc": {
+                    "type": "string",
+                    "pattern": "^[A-Z]{4}0[A-Z0-9]{6}$"
+                  },
+                  "bankName": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 100
+                  },
+                  "branchName": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 100
+                  },
+                  "upiId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "isDefault": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "label",
+                  "accountHolderName",
+                  "accountNumber",
+                  "ifsc"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The saved account, masked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "account": {
+                      "$ref": "#/components/schemas/MaskedBankAccount"
+                    }
+                  },
+                  "required": [
+                    "account"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid bank details.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Phone number not verified, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The farmer already has the maximum number of accounts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The request could not be completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Bank details are not available right now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/farmer/bank-details/{bankDetailId}": {
+      "patch": {
+        "tags": [
+          "Farmer"
+        ],
+        "summary": "Replace a saved bank account's details",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "bankDetailId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 40
+                  },
                   "accountHolderName": {
                     "type": "string",
                     "minLength": 2,
@@ -2401,6 +2981,7 @@
                   }
                 },
                 "required": [
+                  "label",
                   "accountHolderName",
                   "accountNumber",
                   "ifsc"
@@ -2412,18 +2993,18 @@
         },
         "responses": {
           "200": {
-            "description": "The saved details, masked.",
+            "description": "The updated account, masked.",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "bankDetails": {
-                      "$ref": "#/components/schemas/MaskedBankDetails"
+                    "account": {
+                      "$ref": "#/components/schemas/MaskedBankAccount"
                     }
                   },
                   "required": [
-                    "bankDetails"
+                    "account"
                   ]
                 }
               }
@@ -2451,6 +3032,314 @@
           },
           "403": {
             "description": "Phone number not verified, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Bank account not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The request could not be completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Bank details are not available right now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Farmer"
+        ],
+        "summary": "Remove a saved bank account",
+        "description": "Refused while an open quote or an open deal is set to be paid into it. Removing the default makes the newest remaining account the default.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "bankDetailId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The account was removed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "removed": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "removed"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid bank account ID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Phone number not verified, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Bank account not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "An open quote or deal is set to be paid into this account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The request could not be completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/farmer/bank-details/{bankDetailId}/default": {
+      "post": {
+        "tags": [
+          "Farmer"
+        ],
+        "summary": "Make a saved bank account the default",
+        "description": "The default is chosen first on a new quote.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "bankDetailId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The account is now the default.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "isDefault": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "isDefault"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid bank account ID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Phone number not verified, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Bank account not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The request could not be completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/farmer/bank-details/{bankDetailId}/reveal": {
+      "post": {
+        "tags": [
+          "Farmer"
+        ],
+        "summary": "Show the full number of a saved bank account",
+        "description": "Only for the farmer's own active accounts. Each reveal is recorded.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "bankDetailId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The full account number.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "accountNumber": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "accountNumber"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid bank account ID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Phone number not verified, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Bank account not found.",
             "content": {
               "application/json": {
                 "schema": {

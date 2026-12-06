@@ -1,5 +1,5 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
-import { and, desc, eq, inArray, isNull, lte } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lte, sql } from "drizzle-orm";
 
 import type { createDb } from "../db/client";
 import {
@@ -8,11 +8,20 @@ import {
   dealPayments,
   deals,
   farmerAddresses,
+  farmerBankDetails,
   farmerProfile,
   offerEvents,
   offers,
 } from "../db/schema";
-import { paidTotalsByDeal, paymentSummary } from "../lib/deal-payments";
+import { activePaidPaise, paidTotalsByDeal, paymentSummary } from "../lib/deal-payments";
+import {
+  type BankDetailsKey,
+  createFarmerBankAccount,
+  withBranchNames,
+  findActiveBankAccount,
+  loadBankDetailsKey,
+} from "../lib/farmer-bank-details";
+import { MAX_BANK_ACCOUNTS_PER_FARMER } from "../validation/bank-details";
 import { createFarmerAddress, ensureFarmerProfileId } from "../lib/farmer-addresses";
 import { MAX_ADDRESSES_PER_FARMER } from "../validation/farmer-address";
 import { getBusinessDate } from "../lib/business-date";
@@ -84,6 +93,7 @@ const offerSchema = z
     beanCountPer100g: decimalString,
     readyOn: isoDate,
     pickupLocation: z.string().nullable(),
+    bankDetailId: z.uuid().nullable().openapi({ description: "The account the farmer chose to be paid into." }),
     status: offerStatusSchema,
     rejectionReason: z.string().nullable(),
     submittedAt: timestamp,
@@ -109,6 +119,17 @@ const farmerPaymentSchema = z
     reference: z.string().nullable().openapi({ description: "UTR or UPI transaction ID." }),
   })
   .openapi("FarmerPayment");
+
+/** Enough of an account to recognise it: never the full number. */
+const bankAccountSummarySchema = z
+  .object({
+    id: z.uuid(),
+    label: z.string(),
+    accountNumberLast4: z.string().length(4),
+    upiId: z.string().nullable(),
+    removed: z.boolean().openapi({ description: "The farmer has since removed it from their saved accounts." }),
+  })
+  .openapi("BankAccountSummary");
 
 /** A quote in the farmer's list, with its deal's details once accepted. */
 const farmerOfferSchema = z
@@ -149,6 +170,9 @@ const farmerOfferSchema = z
     outstandingAmount: decimalString.nullable(),
     paymentStatus: paymentStatusSchema,
     payments: z.array(farmerPaymentSchema).openapi({ description: "Newest first." }),
+    bankAccount: orNull(bankAccountSummarySchema).openapi({
+      description: "Where the money goes: the deal's account once accepted, otherwise the quote's.",
+    }),
   })
   .openapi("FarmerOffer");
 
@@ -160,9 +184,10 @@ const belowBasePriceSchema = errorSchema
 const quoteProblemResponses = {
   400: errorResponse("Invalid quote details, no single pickup address, or a ready date in the past."),
   409: errorResponse(
-    "No price published today, an active quote already exists, the saved address is gone, or the address limit is reached.",
+    "No price published today, an active quote already exists, the saved address or bank account is gone, or a saved-items limit is reached.",
   ),
   422: jsonResponse("The offer price is below today's base price.", belowBasePriceSchema),
+  503: errorResponse("A new bank account was sent but bank details can't be saved right now."),
 };
 
 // ---------- My quotes ----------
@@ -245,9 +270,18 @@ routes.openapi(listMyOffersRoute, async (c) =>
           collectedWeightKg: deals.collectedWeightKg,
           acceptedWeightKg: deals.acceptedWeightKg,
           inspectionNotes: deals.inspectionNotes,
+          bankAccountId: farmerBankDetails.id,
+          bankAccountLabel: farmerBankDetails.label,
+          bankAccountLast4: farmerBankDetails.accountNumberLast4,
+          bankAccountUpiId: farmerBankDetails.upiId,
+          bankAccountRemovedAt: farmerBankDetails.removedAt,
         })
         .from(offers)
         .leftJoin(deals, eq(deals.offerId, offers.id))
+        .leftJoin(
+          farmerBankDetails,
+          eq(farmerBankDetails.id, sql`coalesce(${deals.bankDetailId}, ${offers.bankDetailId})`),
+        )
         .where(eq(offers.farmerId, profile.id))
         .orderBy(desc(offers.submittedAt))
         .limit(100);
@@ -276,8 +310,26 @@ routes.openapi(listMyOffersRoute, async (c) =>
       }
 
       return c.json({
-        offers: rows.map(({ inspectionNotes, ...offer }) => ({
+        offers: rows.map(({
+          inspectionNotes,
+          bankAccountId,
+          bankAccountLabel,
+          bankAccountLast4,
+          bankAccountUpiId,
+          bankAccountRemovedAt,
+          ...offer
+        }) => ({
           ...offer,
+          bankAccount:
+            bankAccountId && bankAccountLabel && bankAccountLast4
+              ? {
+                  id: bankAccountId,
+                  label: bankAccountLabel,
+                  accountNumberLast4: bankAccountLast4,
+                  upiId: bankAccountUpiId,
+                  removed: bankAccountRemovedAt !== null,
+                }
+              : null,
           ...paymentSummary(
             { acceptedWeightKg: offer.acceptedWeightKg, offeredPricePerKg: offer.dealOfferedPricePerKg ?? "0" },
             offer.dealId ? paidTotals.get(offer.dealId) : null,
@@ -379,6 +431,82 @@ routes.openapi(
   validationHook({ message: "Enter a pickup location between 5 and 500 characters.", fields: false }),
 );
 
+// ---------- Deal bank account ----------
+
+const saveDealBankAccountRoute = createRoute({
+  method: "post",
+  path: "/api/deals/{dealId}/bank-details",
+  tags: ["Offers"],
+  summary: "Switch which saved bank account an open deal is paid into",
+  description: "Allowed until the buying team records the first payment.",
+  request: {
+    params: z.object({
+      dealId: z.uuid({ error: "Invalid deal ID." }).openapi({ param: { name: "dealId", in: "path" } }),
+    }),
+    body: jsonBody(z.object({ bankDetailId: z.uuid({ error: "Choose a saved bank account." }) })),
+  },
+  responses: {
+    200: jsonResponse("The deal's account was changed.", z.object({ bankDetailId: z.uuid() })),
+    400: errorResponse("Invalid deal or bank account ID."),
+    404: errorResponse("Deal or bank account not found."),
+    409: errorResponse("The deal is closed or a payment has already been recorded."),
+    ...verifiedActorErrors,
+  },
+});
+
+routes.openapi(
+  saveDealBankAccountRoute,
+  async (c) => {
+    const { dealId } = c.req.valid("param");
+    const { bankDetailId } = c.req.valid("json");
+
+    return withVerifiedActor(c, ["farmer"], async (db, actor) => {
+      const result = await db.transaction(async (tx) => {
+        // Locking the deal makes this and an admin recording a payment take turns.
+        const [deal] = await tx
+          .select({
+            id: deals.id,
+            offerId: deals.offerId,
+            farmerId: deals.farmerId,
+            status: deals.status,
+            bankDetailId: deals.bankDetailId,
+          })
+          .from(deals)
+          .innerJoin(farmerProfile, eq(deals.farmerId, farmerProfile.id))
+          .where(and(eq(deals.id, dealId), eq(farmerProfile.authUserId, actor.id)))
+          .for("update", { of: deals });
+        if (!deal) return { kind: "missing" as const };
+        if (deal.status !== "open") return { kind: "closed" as const };
+        // Money already sent went to the old account; it stays the deal's record.
+        if ((await activePaidPaise(tx, deal.id)) > 0n) return { kind: "paid" as const };
+
+        const account = await findActiveBankAccount(tx, deal.farmerId, bankDetailId);
+        if (!account) return { kind: "account_missing" as const };
+
+        await tx.update(deals).set({ bankDetailId: account.id, updatedAt: new Date() }).where(eq(deals.id, deal.id));
+        await tx.insert(offerEvents).values({
+          offerId: deal.offerId,
+          eventType: "bank_account_changed",
+          oldValues: { bankDetailId: deal.bankDetailId },
+          newValues: { bankDetailId: account.id, accountNumberLast4: account.accountNumberLast4 },
+          actorType: "farmer",
+          actorId: actor.id,
+        });
+        return { kind: "saved" as const };
+      });
+
+      if (result.kind === "missing") return c.json({ error: "Deal not found." }, 404);
+      if (result.kind === "account_missing") return c.json({ error: "That bank account is no longer saved." }, 404);
+      if (result.kind === "closed") return c.json({ error: "The bank account can only be changed on an open deal." }, 409);
+      if (result.kind === "paid") {
+        return c.json({ error: "A payment has already been sent to your current account, so it can't be changed now." }, 409);
+      }
+      return c.json({ bankDetailId }, 200);
+    });
+  },
+  validationHook({ fields: false }),
+);
+
 /**
  * Today's published cocoa price, row-locked so a price republish can't slip
  * between the base-price check and the write.
@@ -430,16 +558,45 @@ async function resolvePickupLocation(tx: Transaction, profileId: string, input: 
   return { kind: "ok" as const, pickupLocation: created.address };
 }
 
+/** The account to pay into: a saved one, or a new one saved now (which needs the encryption key). */
+async function resolveBankAccount(
+  tx: Transaction,
+  profileId: string,
+  actorId: string,
+  input: OfferInput,
+  key: BankDetailsKey | null,
+) {
+  if (input.bankDetailId) {
+    const saved = await findActiveBankAccount(tx, profileId, input.bankDetailId);
+    if (!saved) return { kind: "bank_account_missing" as const };
+    return { kind: "ok" as const, bankDetailId: saved.id };
+  }
+  if (!key) return { kind: "bank_key_missing" as const };
+  const created = await createFarmerBankAccount(tx, key, profileId, actorId, input.newBankDetails!);
+  if (!created) return { kind: "bank_account_limit" as const };
+  return { kind: "ok" as const, bankDetailId: created.id };
+}
+
 type QuoteProblem =
   | { kind: "cocoa_missing" }
   | { kind: "price_missing" }
   | { kind: "below_base_price"; basePricePerKg: string }
   | { kind: "address_missing" }
   | { kind: "address_limit" }
+  | { kind: "bank_account_missing" }
+  | { kind: "bank_account_limit" }
+  | { kind: "bank_key_missing" }
   | { kind: "ready_in_past" };
 
-/** The shared checks for a new or revised quote: today's price, the base price, the pickup address. */
-async function checkQuote(tx: Transaction, profileId: string, input: OfferInput, businessDate: string) {
+/** The shared checks for a new or revised quote: today's price, the base price, the pickup address, the bank account. */
+async function checkQuote(
+  tx: Transaction,
+  profileId: string,
+  actorId: string,
+  input: OfferInput,
+  businessDate: string,
+  key: BankDetailsKey | null,
+) {
   // Both are ISO YYYY-MM-DD, so string order is date order.
   if (input.readyOn < businessDate) return { kind: "ready_in_past" as const };
 
@@ -454,7 +611,10 @@ async function checkQuote(tx: Transaction, profileId: string, input: OfferInput,
   const pickup = await resolvePickupLocation(tx, profileId, input);
   if (pickup.kind !== "ok") return pickup;
 
-  return { kind: "ok" as const, price, pickupLocation: pickup.pickupLocation };
+  const bank = await resolveBankAccount(tx, profileId, actorId, input, key);
+  if (bank.kind !== "ok") return bank;
+
+  return { kind: "ok" as const, price, pickupLocation: pickup.pickupLocation, bankDetailId: bank.bankDetailId };
 }
 
 function quoteProblemResponse(c: ApiContext, problem: QuoteProblem) {
@@ -475,6 +635,17 @@ function quoteProblemResponse(c: ApiContext, problem: QuoteProblem) {
       return c.json({ error: "That saved address no longer exists. Choose another one." }, 409);
     case "ready_in_past":
       return c.json({ error: "The ready date can't be before today. Choose today or a later date." }, 400);
+    case "bank_account_missing":
+      return c.json({ error: "That bank account is no longer saved. Choose another one." }, 409);
+    case "bank_account_limit":
+      return c.json(
+        {
+          error: `You already have ${MAX_BANK_ACCOUNTS_PER_FARMER} saved bank accounts. Pick one of them or remove one in Profile → Payment methods.`,
+        },
+        409,
+      );
+    case "bank_key_missing":
+      return c.json({ error: "Bank details can't be saved right now. Choose a saved account or try again later." }, 503);
     case "address_limit":
       return c.json(
         {
@@ -490,10 +661,20 @@ function hasOnePickupAddress(input: OfferInput) {
   return Boolean(input.pickupAddressId) !== Boolean(input.newPickupAddress);
 }
 
+/** And exactly one account to be paid into: a saved one or a new one. */
+function hasOneBankAccount(input: OfferInput) {
+  return Boolean(input.bankDetailId) !== Boolean(input.newBankDetails);
+}
+
+/** The key is only needed when the quote saves a new account. */
+async function keyForQuote(c: ApiContext, input: OfferInput) {
+  return input.newBankDetails ? loadBankDetailsKey(c) : null;
+}
+
 const quoteValidationHook = validationHook({ message: "Quote details are invalid." });
 
 /** The quote fields as stored in the audit trail. */
-function quoteEventValues(input: OfferInput, quantityKg: string, pickupLocation: string) {
+function quoteEventValues(input: OfferInput, quantityKg: string, pickupLocation: string, bankDetailId: string) {
   return {
     offeredPricePerKg: input.offeredPricePerKg,
     quantity: input.quantity,
@@ -503,6 +684,7 @@ function quoteEventValues(input: OfferInput, quantityKg: string, pickupLocation:
     beanCountPer100g: input.beanCountPer100g,
     readyOn: input.readyOn,
     pickupLocation,
+    bankDetailId,
   };
 }
 
@@ -514,7 +696,7 @@ const submitOfferRoute = createRoute({
   tags: ["Offers"],
   summary: "Submit a cocoa quote at or above today's base price",
   description:
-    "Give exactly one of pickupAddressId or newPickupAddress. A new address is also saved for next time. The quote expires at the end of the business day.",
+    "Give exactly one of pickupAddressId or newPickupAddress, and exactly one of bankDetailId or newBankDetails. A new address or bank account is also saved for next time. The quote expires at the end of the business day.",
   request: { body: jsonBody(submitOfferSchema) },
   responses: {
     201: jsonResponse("The submitted quote.", z.object({ offer: offerSchema })),
@@ -526,23 +708,29 @@ const submitOfferRoute = createRoute({
 routes.openapi(
   submitOfferRoute,
   async (c) => {
-  const input = c.req.valid("json");
+  const body = c.req.valid("json");
+  // A new bank account gets its bank and branch from the IFSC if the phone didn't send them.
+  const input = body.newBankDetails ? { ...body, newBankDetails: await withBranchNames(body.newBankDetails) } : body;
   if (!hasOnePickupAddress(input)) {
     return c.json({ error: "Choose one pickup address for this quote." }, 400);
+  }
+  if (!hasOneBankAccount(input)) {
+    return c.json({ error: "Choose one bank account to be paid into." }, 400);
   }
 
   return withVerifiedActor(c, ["farmer"], async (db, actor) => {
     const businessDate = getBusinessDate();
     const now = new Date();
     const quantityKg = quantityToKilograms(input.quantity, input.quantityUnit);
+    const key = await keyForQuote(c, input);
 
     try {
       const result = await db.transaction(async (tx) => {
         const profile = { id: await ensureFarmerProfileId(tx, actor.id) };
 
-        const checked = await checkQuote(tx, profile.id, input, businessDate);
+        const checked = await checkQuote(tx, profile.id, actor.id, input, businessDate, key);
         if (checked.kind !== "ok") return checked;
-        const { price, pickupLocation } = checked;
+        const { price, pickupLocation, bankDetailId } = checked;
 
         const expiredOffers = await tx
           .select({ id: offers.id })
@@ -582,6 +770,7 @@ routes.openapi(
             beanCountPer100g: input.beanCountPer100g.toString(),
             readyOn: input.readyOn,
             pickupLocation,
+            bankDetailId,
             submittedAt: now,
             expiresAt: endOfBusinessDay(businessDate),
           })
@@ -590,7 +779,7 @@ routes.openapi(
         await tx.insert(offerEvents).values({
           offerId: offer.id,
           eventType: "submitted",
-          newValues: quoteEventValues(input, quantityKg, pickupLocation),
+          newValues: quoteEventValues(input, quantityKg, pickupLocation, bankDetailId),
           actorType: "farmer",
           actorId: actor.id,
         });
@@ -632,7 +821,7 @@ const reviseOfferRoute = createRoute({
     ...quoteProblemResponses,
     404: errorResponse("Quote not found."),
     409: errorResponse(
-      "The quote has already been decided, no price is published today, the saved address is gone, or the address limit is reached.",
+      "The quote has already been decided, no price is published today, the saved address or bank account is gone, or a saved-items limit is reached.",
     ),
     410: errorResponse("The quote expired at the end of the day."),
     ...verifiedActorErrors,
@@ -643,15 +832,21 @@ routes.openapi(
   reviseOfferRoute,
   async (c) => {
   const { offerId } = c.req.valid("param");
-  const input = c.req.valid("json");
+  const body = c.req.valid("json");
+  // A new bank account gets its bank and branch from the IFSC if the phone didn't send them.
+  const input = body.newBankDetails ? { ...body, newBankDetails: await withBranchNames(body.newBankDetails) } : body;
   if (!hasOnePickupAddress(input)) {
     return c.json({ error: "Choose one pickup address for this quote." }, 400);
+  }
+  if (!hasOneBankAccount(input)) {
+    return c.json({ error: "Choose one bank account to be paid into." }, 400);
   }
 
   return withVerifiedActor(c, ["farmer"], async (db, actor) => {
     const businessDate = getBusinessDate();
     const now = new Date();
     const quantityKg = quantityToKilograms(input.quantity, input.quantityUnit);
+    const key = await keyForQuote(c, input);
 
     const result = await db.transaction(async (tx) => {
       // Locking the quote makes a revise and an admin accept/reject take turns.
@@ -689,9 +884,9 @@ routes.openapi(
         return { kind: "expired" as const };
       }
 
-      const checked = await checkQuote(tx, offer.farmerId, input, businessDate);
+      const checked = await checkQuote(tx, offer.farmerId, actor.id, input, businessDate, key);
       if (checked.kind !== "ok") return checked;
-      const { price, pickupLocation } = checked;
+      const { price, pickupLocation, bankDetailId } = checked;
 
       const [revised] = await tx
         .update(offers)
@@ -703,6 +898,7 @@ routes.openapi(
           beanCountPer100g: input.beanCountPer100g.toString(),
           readyOn: input.readyOn,
           pickupLocation,
+          bankDetailId,
           status: "pending",
         })
         .where(eq(offers.id, offer.id))
@@ -720,7 +916,7 @@ routes.openapi(
           readyOn: offer.readyOn,
           pickupLocation: offer.pickupLocation,
         },
-        newValues: { status: "pending", ...quoteEventValues(input, quantityKg, pickupLocation) },
+        newValues: { status: "pending", ...quoteEventValues(input, quantityKg, pickupLocation, bankDetailId) },
         actorType: "farmer",
         actorId: actor.id,
       });

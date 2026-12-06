@@ -92,6 +92,13 @@
       "when": 1796590593359,
       "tag": "0012_deal-payments",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796593975540,
+      "tag": "0013_multiple-bank-accounts",
+      "breakpoints": true
     }
   ]
 }
