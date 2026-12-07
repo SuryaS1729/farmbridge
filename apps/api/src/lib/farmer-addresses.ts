@@ -46,6 +46,13 @@ export async function createFarmerAddress(
   farmerId: string,
   input: SaveAddressInput & { isDefault?: boolean },
 ) {
+  // Serialize address creation per farmer to prevent max-limit bypass and default-flag races.
+  await tx
+    .select({ id: farmerProfile.id })
+    .from(farmerProfile)
+    .where(eq(farmerProfile.id, farmerId))
+    .for("update");
+
   const [{ total }] = await tx
     .select({ total: count() })
     .from(farmerAddresses)

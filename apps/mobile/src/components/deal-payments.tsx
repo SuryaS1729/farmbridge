@@ -9,9 +9,8 @@ import { partlyAccepted, paymentMethodLabel, type FarmerDeal } from "@/lib/deals
 import { formatDateForIndia, formatQuantity, formatRupeeAmount } from "@/lib/farmbridge-api";
 
 /**
- * What the buying team owes for a deal and what it has paid, once the cocoa is inspected:
- * the accepted weight (with the team's notes if some was turned down), the amounts, and
- * each payment with its date, method and bank reference.
+ * Payment breakdown and transfer history once a deal has been inspected.
+ * Keeps copy tight: amounts, any partial-acceptance note, and each transfer with its ref.
  */
 export function DealPayments({ deal }: { deal: FarmerDeal }) {
   const theme = useTheme();
@@ -22,43 +21,62 @@ export function DealPayments({ deal }: { deal: FarmerDeal }) {
     deal.acceptedWeightQuintals && deal.acceptedWeightKg
       ? formatQuantity(deal.acceptedWeightQuintals, deal.acceptedWeightKg)
       : null;
-  const outstanding = deal.outstandingAmount && deal.outstandingAmount !== "0.00" ? deal.outstandingAmount : null;
+  const outstanding =
+    deal.outstandingAmount && deal.outstandingAmount !== "0.00" ? deal.outstandingAmount : null;
+  const showBalance = deal.paymentStatus === "part_paid";
+
+  // Nothing extra to show beyond the hero total if unpaid with full acceptance and no payments yet.
+  const hasDetails =
+    showBalance ||
+    partial ||
+    deal.payments.length > 0;
+
+  if (!hasDetails) return null;
 
   return (
     <Card style={styles.card}>
-      <ThemedText type="label" themeColor="textSecondary">PAYMENT</ThemedText>
-      <View>
-        {accepted ? (
-          <DetailRow
-            label="Accepted"
-            value={
-              partial && deal.collectedWeightQuintals && deal.collectedWeightKg
-                ? `${accepted} of ${formatQuantity(deal.collectedWeightQuintals, deal.collectedWeightKg)}`
-                : accepted
-            }
-          />
-        ) : null}
-        <DetailRow label="Amount owed" value={formatRupeeAmount(deal.payableAmount)} />
-        <DetailRow label="Paid" value={formatRupeeAmount(deal.paidAmount)} />
-        {outstanding ? <DetailRow label="Still to pay" value={formatRupeeAmount(outstanding)} /> : null}
-      </View>
+      <ThemedText type="label" themeColor="textSecondary">
+        {deal.payments.length > 0 ? "PAYMENTS" : "INSPECTION"}
+      </ThemedText>
+
+      {showBalance || (partial && accepted) ? (
+        <View>
+          {partial && accepted && deal.collectedWeightQuintals && deal.collectedWeightKg ? (
+            <DetailRow
+              label="Accepted"
+              value={`${accepted} of ${formatQuantity(deal.collectedWeightQuintals, deal.collectedWeightKg)}`}
+            />
+          ) : null}
+          {showBalance ? (
+            <>
+              <DetailRow label="Paid so far" value={formatRupeeAmount(deal.paidAmount)} />
+              {outstanding ? <DetailRow label="Remaining" value={formatRupeeAmount(outstanding)} /> : null}
+            </>
+          ) : null}
+        </View>
+      ) : null}
 
       {partial && deal.inspectionNotes ? (
         <View style={[styles.note, { backgroundColor: theme.backgroundSubtle, borderColor: theme.border }]}>
-          <ThemedText type="label" themeColor="textSecondary">FROM THE BUYING TEAM</ThemedText>
-          <ThemedText>{deal.inspectionNotes}</ThemedText>
+          <ThemedText type="label" themeColor="textSecondary">INSPECTION NOTE</ThemedText>
+          <ThemedText type="small">{deal.inspectionNotes}</ThemedText>
         </View>
       ) : null}
 
       {deal.payments.length > 0 ? (
-        <View style={styles.payments}>
-          <ThemedText type="label" themeColor="textSecondary">PAYMENTS RECEIVED</ThemedText>
-          {deal.payments.map((payment) => (
+        <View>
+          {deal.payments.map((payment, index) => (
             <View
               key={payment.id}
               accessible
               accessibilityLabel={`${formatRupeeAmount(payment.amount)} by ${paymentMethodLabel(payment.method)} on ${formatDateForIndia(payment.paidOn)}`}
-              style={[styles.payment, { borderBottomColor: theme.border }]}
+              style={[
+                styles.payment,
+                index < deal.payments.length - 1 && {
+                  borderBottomWidth: StyleSheet.hairlineWidth,
+                  borderBottomColor: theme.border,
+                },
+              ]}
             >
               <View style={styles.paymentText}>
                 <ThemedText type="smallBold">{formatDateForIndia(payment.paidOn)}</ThemedText>
@@ -72,12 +90,6 @@ export function DealPayments({ deal }: { deal: FarmerDeal }) {
           ))}
         </View>
       ) : null}
-
-      <ThemedText type="small" themeColor="textSecondary">
-        {outstanding
-          ? "Payments go to the account under Paid into. The reference helps your bank trace a payment."
-          : "This deal is fully paid."}
-      </ThemedText>
     </Card>
   );
 }
@@ -90,14 +102,12 @@ const styles = StyleSheet.create({
     borderRadius: Radius.control,
     borderWidth: StyleSheet.hairlineWidth,
   },
-  payments: { gap: Space.one },
   payment: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     gap: Space.two,
     paddingVertical: Space.two,
-    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   paymentText: { flex: 1, gap: Space.half },
 });

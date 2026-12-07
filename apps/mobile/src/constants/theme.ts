@@ -140,9 +140,9 @@ export const TypeScale = {
   body: { fontSize: 14, lineHeight: 21, fontWeight: "400" as const },
   bodySmall: { fontSize: 12, lineHeight: 18, fontWeight: "400" as const },
   label: {
-    fontSize: 9,
-    lineHeight: 13,
-    letterSpacing: 1.1,
+    fontSize: 11,
+    lineHeight: 15,
+    letterSpacing: 1.0,
     fontWeight: "500" as const,
     textTransform: "uppercase" as const,
   },

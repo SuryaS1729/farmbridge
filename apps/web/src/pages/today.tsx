@@ -101,13 +101,13 @@ export function TodayPage() {
         label: plural(pickups.overdue, 'Overdue pickup', 'Overdue pickups'),
         hint: 'Record the collection or reschedule',
         urgent: true,
-        link: { to: '/deals', search: {} },
+        link: { to: '/deals', search: { due: 'overdue' } },
       },
       {
         count: pickups.today,
         label: plural(pickups.today, 'Pickup today', 'Pickups today'),
         hint: 'Record the weight once collected',
-        link: { to: '/deals', search: {} },
+        link: { to: '/deals', search: { due: 'today' } },
       },
     )
   }

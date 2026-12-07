@@ -68,6 +68,7 @@ export default function MyQuotesScreen() {
         <View style={styles.topline}>
           <Pressable
             accessibilityRole="button"
+            hitSlop={10}
             onPress={() => router.back()}
             style={styles.backButton}
           >
@@ -88,7 +89,7 @@ export default function MyQuotesScreen() {
             <ActivityIndicator color={theme.accent} />
             <ThemedText themeColor="textSecondary">Loading your quotes…</ThemedText>
           </View>
-        ) : error ? (
+        ) : error && !quotesResult.data ? (
           <Card style={styles.stateCard}>
             <ThemedText type="subtitle">Could not load quotes</ThemedText>
             <ThemedText themeColor="textSecondary">{error}</ThemedText>

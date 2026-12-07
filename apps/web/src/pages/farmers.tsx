@@ -1,13 +1,14 @@
-import { MagnifyingGlassIcon } from '@phosphor-icons/react'
+import { DownloadSimpleIcon } from '@phosphor-icons/react'
+import { keepPreviousData, queryOptions, useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { queryOptions, useQuery } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 
+import { RefreshStatus } from '@/components/refresh-status'
+import { SearchBox } from '@/components/search-box'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
 import {
   Select,
   SelectContent,
@@ -24,8 +25,9 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { apiRequest, getErrorMessage } from '@/lib/api'
-import { formatPrice, formatSubmittedAt } from '@/lib/format'
+import { downloadCsv, formatPrice, formatSubmittedAt } from '@/lib/format'
 import { queryKeys } from '@/lib/queries'
+import { toastSuccess } from '@/lib/toast'
 
 type AdminFarmer = {
   userId: string
@@ -45,59 +47,88 @@ type AdminFarmer = {
   lastQuoteAt: string | null
 }
 
-type OnboardingFilter = 'all' | 'onboarded' | 'pending'
+type FarmersResponse = {
+  limit: number
+  offset: number
+  total: number
+  hasMore: boolean
+  farmers: AdminFarmer[]
+}
+
+type OnboardingFilter = 'all' | 'completed' | 'pending'
 
 const onboardingFilterOptions: Record<OnboardingFilter, string> = {
   all: 'All farmers',
-  onboarded: 'Onboarded',
+  completed: 'Onboarded',
   pending: 'Details missing',
 }
 
-function matchesSearch(farmer: AdminFarmer, query: string) {
-  if (!query) return true
-  const haystack = [
-    farmer.aadhaarName,
-    farmer.phoneNumber,
-    farmer.village,
-    farmer.mandal,
-    farmer.defaultAddress,
-  ]
-    .filter(Boolean)
-    .join(' ')
-    .toLowerCase()
-  return haystack.includes(query)
+export function farmersListQueryOptions(params: { q?: string; onboarding?: OnboardingFilter; offset?: number } = {}) {
+  const qs: Record<string, string> = {}
+  if (params.q) qs.q = params.q
+  if (params.onboarding && params.onboarding !== 'all') qs.onboarding = params.onboarding
+  if (params.offset) qs.offset = String(params.offset)
+  return queryOptions({
+    queryKey: queryKeys.farmersList(qs),
+    queryFn: ({ signal }) =>
+      apiRequest<FarmersResponse>('/api/admin/farmers' + (Object.keys(qs).length ? '?' + new URLSearchParams(qs).toString() : ''), {
+        signal,
+      }),
+  })
 }
 
 /** Shared by the page and the route loader, so a preload fills the same cache entry. */
-export const farmersQueryOptions = queryOptions({
-  queryKey: queryKeys.farmers,
-  queryFn: () => apiRequest<{ farmers: AdminFarmer[] }>('/api/admin/farmers'),
-})
+export const farmersQueryOptions = farmersListQueryOptions({})
 
 export function FarmersPage() {
   const [search, setSearch] = useState('')
   const [onboardingFilter, setOnboardingFilter] = useState<OnboardingFilter>('all')
+  const [offset, setOffset] = useState(0)
 
-  const farmersQuery = useQuery(farmersQueryOptions)
-  const farmers = useMemo(() => farmersQuery.data?.farmers ?? [], [farmersQuery.data])
-  // Show the spinner again while "Try again" refetches after an error.
+  const farmersQuery = useQuery({
+    ...farmersListQueryOptions({ q: search.trim() || undefined, onboarding: onboardingFilter, offset }),
+    placeholderData: keepPreviousData,
+  })
+  const data = farmersQuery.data
+  const farmers = data?.farmers ?? []
   const loading = farmersQuery.isPending || (farmersQuery.isError && farmersQuery.isFetching)
   const error = farmersQuery.isError ? getErrorMessage(farmersQuery.error) : null
 
-  function loadFarmers() {
-    void farmersQuery.refetch()
+  function exportCsv() {
+    if (!farmers.length) return
+    downloadCsv(
+      'farmbridge-farmers.csv',
+      [
+        'User ID',
+        'Name',
+        'Phone',
+        'Village',
+        'Mandal',
+        'Farm Size (acres)',
+        'Cocoa Trees',
+        'Onboarded',
+        'Default Address',
+        'Quotes',
+        'Deals',
+        'Signed Up',
+      ],
+      farmers.map((f) => [
+        f.userId,
+        f.aadhaarName ?? '',
+        f.phoneNumber ?? '',
+        f.village ?? '',
+        f.mandal ?? '',
+        f.farmSizeAcres ?? '',
+        f.cocoaTreeCount ?? '',
+        f.onboardedAt ? 'Yes' : 'No',
+        f.defaultAddress ?? '',
+        f.quoteCount,
+        f.dealCount,
+        formatSubmittedAt(f.signedUpAt),
+      ]),
+    )
+    toastSuccess(`Exported ${farmers.length} farmers to CSV.`)
   }
-
-  const onboardedCount = farmers.filter((farmer) => farmer.onboardedAt).length
-
-  const visibleFarmers = useMemo(() => {
-    const query = search.trim().toLowerCase()
-    return farmers.filter((farmer) => {
-      if (onboardingFilter === 'onboarded' && !farmer.onboardedAt) return false
-      if (onboardingFilter === 'pending' && farmer.onboardedAt) return false
-      return matchesSearch(farmer, query)
-    })
-  }, [farmers, search, onboardingFilter])
 
   return (
     <section className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-8">
@@ -108,31 +139,38 @@ export function FarmersPage() {
             Everyone who has signed up in the farmer app, with their farm and pickup details.
           </p>
         </div>
-        {!loading && !error ? (
-          <div className="flex flex-wrap gap-2">
-            <Badge variant="outline" className="tabular-nums">{farmers.length} signed up</Badge>
-            <Badge variant="outline" className="tabular-nums">{onboardedCount} onboarded</Badge>
-            {farmers.length - onboardedCount > 0 ? (
-              <Badge variant="secondary" className="tabular-nums">
-                {farmers.length - onboardedCount} missing details
-              </Badge>
-            ) : null}
-          </div>
-        ) : null}
+        <div className="flex flex-wrap items-center gap-2">
+          {data ? (
+            <Badge variant="outline" className="tabular-nums">{data.total} matching</Badge>
+          ) : null}
+          <Button variant="outline" size="sm" disabled={farmers.length === 0} onClick={exportCsv}>
+            <DownloadSimpleIcon data-icon="inline-start" aria-hidden />
+            Export CSV
+          </Button>
+          <RefreshStatus
+            label="Refresh farmers"
+            updatedAt={farmersQuery.dataUpdatedAt}
+            refreshing={farmersQuery.isFetching}
+            onRefresh={() => void farmersQuery.refetch()}
+          />
+        </div>
       </div>
 
       <Card>
         <CardHeader>
           <CardTitle className="text-lg">All farmers</CardTitle>
           <CardDescription>
-            Search by name, phone, village, mandal or address. The newest 500 sign-ups are shown.
+            Search by name, phone, village or mandal across all registered farmers.
           </CardDescription>
           <CardAction>
             <Select
               items={onboardingFilterOptions}
               value={onboardingFilter}
               onValueChange={(value) => {
-                if (value) setOnboardingFilter(value)
+                if (value) {
+                  setOnboardingFilter(value)
+                  setOffset(0)
+                }
               }}
             >
               <SelectTrigger aria-label="Filter farmers" className="min-w-40">
@@ -149,18 +187,14 @@ export function FarmersPage() {
           </CardAction>
         </CardHeader>
         <CardContent className="grid gap-4">
-          <InputGroup className="max-w-md">
-            <InputGroupAddon>
-              <MagnifyingGlassIcon aria-hidden />
-            </InputGroupAddon>
-            <InputGroupInput
-              type="search"
-              placeholder="Search farmers"
-              aria-label="Search farmers"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-            />
-          </InputGroup>
+          <SearchBox
+            label="Search farmers"
+            value={search}
+            onSearch={(value) => {
+              setSearch(value)
+              setOffset(0)
+            }}
+          />
 
           {loading ? (
             <div className="flex min-h-32 items-center justify-center text-sm text-muted-foreground">
@@ -170,99 +204,130 @@ export function FarmersPage() {
             <Alert variant="destructive">
               <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
                 {error}
-                <Button size="xs" variant="outline" onClick={loadFarmers}>
+                <Button size="xs" variant="outline" onClick={() => void farmersQuery.refetch()}>
                   Try again
                 </Button>
               </AlertDescription>
             </Alert>
-          ) : visibleFarmers.length === 0 ? (
+          ) : farmers.length === 0 ? (
             <div className="flex min-h-32 items-center justify-center border border-dashed text-sm text-muted-foreground">
-              {farmers.length === 0 ? 'No farmers have signed up yet.' : 'No farmers match this search.'}
+              {search || onboardingFilter !== 'all'
+                ? 'No farmers match this search.'
+                : 'No farmers have signed up yet.'}
             </div>
           ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Farmer</TableHead>
-                  <TableHead>Village · Mandal</TableHead>
-                  <TableHead className="text-right">Farm</TableHead>
-                  <TableHead>Default pickup address</TableHead>
-                  <TableHead className="text-right">Quotes · Deals</TableHead>
-                  <TableHead>Signed up</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {visibleFarmers.map((farmer) => (
-                  <TableRow key={farmer.userId}>
-                    <TableCell>
-                      <Link
-                        to="/farmers/$farmerId"
-                        params={{ farmerId: farmer.userId }}
-                        className="font-medium underline-offset-4 hover:underline"
-                      >
-                        {farmer.aadhaarName ?? farmer.phoneNumber ?? 'Unknown farmer'}
-                      </Link>
-                      {farmer.aadhaarName && farmer.phoneNumber ? (
-                        <span className="block text-xs text-muted-foreground tabular-nums">
-                          {farmer.phoneNumber}
-                        </span>
-                      ) : null}
-                      {!farmer.onboardedAt ? (
-                        <Badge variant="secondary" className="mt-1">Details missing</Badge>
-                      ) : null}
-                    </TableCell>
-                    <TableCell>
-                      {farmer.village || farmer.mandal ? (
-                        <>
-                          {farmer.village ?? '—'}
-                          <span className="block text-xs text-muted-foreground">
-                            {farmer.mandal ? `${farmer.mandal} mandal` : ''}
-                          </span>
-                        </>
-                      ) : (
-                        <span className="text-muted-foreground">—</span>
-                      )}
-                    </TableCell>
-                    <TableCell className="text-right tabular-nums">
-                      {farmer.farmSizeAcres ? (
-                        <>
-                          {formatPrice(farmer.farmSizeAcres)} ac
-                          <span className="block text-xs text-muted-foreground">
-                            {farmer.cocoaTreeCount?.toLocaleString('en-IN') ?? '—'} trees
-                          </span>
-                        </>
-                      ) : (
-                        <span className="text-muted-foreground">—</span>
-                      )}
-                    </TableCell>
-                    <TableCell className="max-w-72 min-w-52 whitespace-normal">
-                      {farmer.defaultAddress ? (
-                        <>
-                          <span className="text-xs font-medium tracking-wide text-muted-foreground">
-                            {farmer.defaultAddressLabel?.toUpperCase()}
-                          </span>
-                          <span className="block">{farmer.defaultAddress}</span>
-                          {farmer.addressCount > 1 ? (
-                            <span className="block text-xs text-muted-foreground">
-                              +{farmer.addressCount - 1} more saved
-                            </span>
-                          ) : null}
-                        </>
-                      ) : (
-                        <span className="text-muted-foreground">No saved address</span>
-                      )}
-                    </TableCell>
-                    <TableCell className="text-right tabular-nums">
-                      {farmer.quoteCount} · {farmer.dealCount}
-                      <span className="block text-xs text-muted-foreground">
-                        {farmer.lastQuoteAt ? `Last ${formatSubmittedAt(farmer.lastQuoteAt)}` : 'No quotes yet'}
-                      </span>
-                    </TableCell>
-                    <TableCell className="tabular-nums">{formatSubmittedAt(farmer.signedUpAt)}</TableCell>
+            <>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Farmer</TableHead>
+                    <TableHead>Village · Mandal</TableHead>
+                    <TableHead className="text-right">Farm</TableHead>
+                    <TableHead>Default pickup address</TableHead>
+                    <TableHead className="text-right">Quotes · Deals</TableHead>
+                    <TableHead>Signed up</TableHead>
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+                </TableHeader>
+                <TableBody>
+                  {farmers.map((farmer) => (
+                    <TableRow key={farmer.userId}>
+                      <TableCell>
+                        <Link
+                          to="/farmers/$farmerId"
+                          params={{ farmerId: farmer.userId }}
+                          className="font-medium underline-offset-4 hover:underline"
+                        >
+                          {farmer.aadhaarName ?? farmer.phoneNumber ?? 'Unknown farmer'}
+                        </Link>
+                        {farmer.aadhaarName && farmer.phoneNumber ? (
+                          <span className="block text-xs text-muted-foreground tabular-nums">
+                            {farmer.phoneNumber}
+                          </span>
+                        ) : null}
+                        {!farmer.onboardedAt ? (
+                          <Badge variant="secondary" className="mt-1">Details missing</Badge>
+                        ) : null}
+                      </TableCell>
+                      <TableCell>
+                        {farmer.village || farmer.mandal ? (
+                          <>
+                            {farmer.village ?? '—'}
+                            <span className="block text-xs text-muted-foreground">
+                              {farmer.mandal ? `${farmer.mandal} mandal` : ''}
+                            </span>
+                          </>
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-right tabular-nums">
+                        {farmer.farmSizeAcres ? (
+                          <>
+                            {formatPrice(farmer.farmSizeAcres)} ac
+                            <span className="block text-xs text-muted-foreground">
+                              {farmer.cocoaTreeCount?.toLocaleString('en-IN') ?? '—'} trees
+                            </span>
+                          </>
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        )}
+                      </TableCell>
+                      <TableCell className="max-w-72 min-w-52 whitespace-normal">
+                        {farmer.defaultAddress ? (
+                          <>
+                            <span className="text-xs font-medium tracking-wide text-muted-foreground">
+                              {farmer.defaultAddressLabel?.toUpperCase()}
+                            </span>
+                            <span className="block">{farmer.defaultAddress}</span>
+                            {farmer.addressCount > 1 ? (
+                              <span className="block text-xs text-muted-foreground">
+                                +{farmer.addressCount - 1} more saved
+                              </span>
+                            ) : null}
+                          </>
+                        ) : (
+                          <span className="text-muted-foreground">No saved address</span>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-right tabular-nums">
+                        {farmer.quoteCount} · {farmer.dealCount}
+                        <span className="block text-xs text-muted-foreground">
+                          {farmer.lastQuoteAt ? `Last ${formatSubmittedAt(farmer.lastQuoteAt)}` : 'No quotes yet'}
+                        </span>
+                      </TableCell>
+                      <TableCell className="tabular-nums">{formatSubmittedAt(farmer.signedUpAt)}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+              {data ? (
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <p className="text-sm text-muted-foreground tabular-nums">
+                    Showing {data.offset + 1}–{data.offset + farmers.length} of {data.total}
+                  </p>
+                  {data.offset > 0 || data.hasMore ? (
+                    <div className="flex items-center gap-2">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={data.offset === 0}
+                        onClick={() => setOffset(Math.max(0, data.offset - data.limit))}
+                      >
+                        Previous
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={!data.hasMore}
+                        onClick={() => setOffset(data.offset + data.limit)}
+                      >
+                        Next
+                      </Button>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </>
           )}
         </CardContent>
       </Card>

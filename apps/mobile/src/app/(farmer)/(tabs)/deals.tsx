@@ -1,25 +1,79 @@
 import { useQuery } from "@tanstack/react-query";
 import { router } from "expo-router";
 import { useState } from "react";
-import { ActivityIndicator, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
+import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { OrderStatusCard } from "@/components/order-status-card";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Icon } from "@/components/ui/icon";
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
 import { Space } from "@/constants/theme";
 import { useRefreshOnFocus } from "@/hooks/use-refresh-on-focus";
 import { useTheme } from "@/hooks/use-theme";
-import { isDeal } from "@/lib/deals";
+import { formatTimestampDate, isDeal, type FarmerDeal } from "@/lib/deals";
+import {
+  formatDateForIndia,
+  formatPricePerKg,
+  formatRupeeAmount,
+} from "@/lib/farmbridge-api";
 import { dealOrderStatus } from "@/lib/order-status";
 import { loadState, queryKeys, quotesQuery } from "@/lib/queries";
+
+function DealHistoryRow({ deal, showBorder }: { deal: FarmerDeal; showBorder: boolean }) {
+  const theme = useTheme();
+  const cancelled = deal.dealStatus === "cancelled";
+  const lastPayment = deal.payments[0];
+  const dateLabel = lastPayment
+    ? formatDateForIndia(lastPayment.paidOn)
+    : deal.collectedOn
+      ? formatDateForIndia(deal.collectedOn)
+      : deal.acceptedAt
+        ? formatTimestampDate(deal.acceptedAt)
+        : null;
+  const kg = deal.acceptedWeightKg ?? deal.collectedWeightKg ?? deal.quantityKg;
+  const line = `${formatPricePerKg(kg)} kg × ₹${formatPricePerKg(deal.offeredPricePerKg)}/kg`;
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${cancelled ? "Cancelled deal" : "Completed deal"}. ${line}.${!cancelled ? ` Paid ${formatRupeeAmount(deal.paidAmount)}.` : ""}`}
+      accessibilityHint="Opens the details of this deal"
+      onPress={() => router.push({ pathname: "/deal/[dealId]", params: { dealId: deal.dealId } })}
+      style={({ pressed }) => [
+        styles.historyRow,
+        showBorder && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.border },
+        pressed && styles.pressed,
+      ]}
+    >
+      <View style={styles.historyMain}>
+        <View style={styles.historyTop}>
+          <ThemedText type="smallBold">{line}</ThemedText>
+          <ThemedText
+            type="smallBold"
+            style={{ color: cancelled ? theme.danger : theme.accent }}
+          >
+            {cancelled ? "Cancelled" : formatRupeeAmount(deal.paidAmount)}
+          </ThemedText>
+        </View>
+        <View style={styles.historyBottom}>
+          <ThemedText type="small" themeColor="textSecondary">
+            {cancelled ? "Deal cancelled" : "Paid in full"}
+            {dateLabel ? ` · ${dateLabel}` : ""}
+          </ThemedText>
+        </View>
+      </View>
+      <Icon name="chevronRight" size={18} color={theme.textSecondary} />
+    </Pressable>
+  );
+}
 
 export default function DealsScreen() {
   const insets = useSafeAreaInsets();
   const theme = useTheme();
-  // Only for a refresh the farmer asked for, not background refetches.
+  // Only for a refresh the farmer asked for (pull or button), not background refetches.
   const [refreshing, setRefreshing] = useState(false);
 
   // Deals arrive with the quotes they came from, so this shares Home's and My quotes' data.
@@ -27,12 +81,9 @@ export default function DealsScreen() {
   useRefreshOnFocus(queryKeys.quotes);
   const { loading, error } = loadState(quotesResult, "Could not load your deals.");
   const deals = (quotesResult.data?.offers ?? []).filter(isDeal);
-  // A deal is in progress until it is fully paid, which is when the buying team completes it.
-  const sections = [
-    { title: "IN PROGRESS", deals: deals.filter((deal) => deal.dealStatus === "open") },
-    { title: "COMPLETED", deals: deals.filter((deal) => deal.dealStatus === "completed") },
-    { title: "CANCELLED", deals: deals.filter((deal) => deal.dealStatus === "cancelled") },
-  ].filter((section) => section.deals.length > 0);
+
+  const liveDeals = deals.filter((deal) => deal.dealStatus === "open");
+  const historyDeals = deals.filter((deal) => deal.dealStatus !== "open");
 
   async function refresh() {
     setRefreshing(true);
@@ -65,7 +116,7 @@ export default function DealsScreen() {
             <ThemedText themeColor="textSecondary">{error}</ThemedText>
             <Button label="Try again" onPress={() => void refresh()} loading={refreshing} />
           </Card>
-        ) : sections.length === 0 ? (
+        ) : deals.length === 0 ? (
           <Card style={styles.stateCard}>
             <ThemedText type="figure">No deals yet</ThemedText>
             <ThemedText themeColor="textSecondary">
@@ -74,14 +125,35 @@ export default function DealsScreen() {
             <Button label="View my quotes" variant="outline" onPress={() => router.push("/my-quotes")} />
           </Card>
         ) : (
-          sections.map((section) => (
-            <View key={section.title} style={styles.section}>
-              <ThemedText type="label" themeColor="textSecondary">{section.title}</ThemedText>
-              {section.deals.map((deal) => (
-                <OrderStatusCard key={deal.dealId} status={dealOrderStatus(deal)} />
-              ))}
-            </View>
-          ))
+          <>
+            {liveDeals.length > 0 ? (
+              <View style={styles.section}>
+                <ThemedText type="label" themeColor="textSecondary">
+                  {liveDeals.length === 1 ? "LIVE DEAL" : "LIVE DEALS"}
+                </ThemedText>
+                {liveDeals.map((deal) => (
+                  <OrderStatusCard key={deal.dealId} status={dealOrderStatus(deal)} />
+                ))}
+              </View>
+            ) : null}
+
+            {historyDeals.length > 0 ? (
+              <View style={styles.section}>
+                <ThemedText type="label" themeColor="textSecondary">
+                  DEAL HISTORY
+                </ThemedText>
+                <Card style={styles.historyCard}>
+                  {historyDeals.map((deal, index) => (
+                    <DealHistoryRow
+                      key={deal.dealId}
+                      deal={deal}
+                      showBorder={index < historyDeals.length - 1}
+                    />
+                  ))}
+                </Card>
+              </View>
+            ) : null}
+          </>
         )}
       </ScrollView>
     </ThemedView>
@@ -94,4 +166,24 @@ const styles = StyleSheet.create({
   intro: { gap: Space.two },
   section: { gap: Space.three },
   stateCard: { gap: Space.three },
+  historyCard: { padding: 0, overflow: "hidden" },
+  historyRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: Space.three,
+    paddingHorizontal: Space.five,
+    paddingVertical: Space.four,
+  },
+  historyMain: { flex: 1, gap: Space.one },
+  historyTop: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: Space.two,
+  },
+  historyBottom: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  pressed: { opacity: 0.7 },
 });

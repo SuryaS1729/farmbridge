@@ -1,4 +1,4 @@
-import { ArrowDownIcon, ArrowUpIcon, CaretDownIcon, CaretUpDownIcon } from '@phosphor-icons/react'
+import { ArrowDownIcon, ArrowUpIcon, CaretDownIcon, CaretUpDownIcon, DownloadSimpleIcon } from '@phosphor-icons/react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useNavigate, useSearch } from '@tanstack/react-router'
 import { useState } from 'react'
@@ -24,12 +24,14 @@ import {
 } from '@/components/ui/table'
 import { getErrorMessage } from '@/lib/api'
 import {
+  downloadCsv,
   formatDateForIndia,
   formatExpiry,
   formatPrice,
   formatSubmittedAt,
   indianDateToIso,
 } from '@/lib/format'
+import { toastSuccess } from '@/lib/toast'
 import {
   offerFilterKeys,
   offerQueueQueryOptions,
@@ -72,19 +74,40 @@ function AdvancedFilters({ applied, onApply }: { applied: FilterValues; onApply:
     readyFrom: applied.readyFrom && formatDateForIndia(applied.readyFrom),
     readyTo: applied.readyTo && formatDateForIndia(applied.readyTo),
   }))
+  const [filterError, setFilterError] = useState<string | null>(null)
 
   function apply(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const next = { ...noFilters }
     for (const key of offerFilterKeys) {
       const value = values[key]?.trim()
-      if (value) next[key] = filterFields[key].date ? (indianDateToIso(value) ?? undefined) : value
+      if (!value) continue
+      if (filterFields[key].date) {
+        const iso = indianDateToIso(value)
+        if (!iso) {
+          setFilterError(`Enter a valid date for "${filterFields[key].label}" (DD-MM-YYYY).`)
+          return
+        }
+        next[key] = iso
+      } else {
+        if (!/^\d+(?:\.\d{1,5})?$/.test(value)) {
+          setFilterError(`Enter a valid number for "${filterFields[key].label}".`)
+          return
+        }
+        next[key] = value
+      }
     }
+    setFilterError(null)
     onApply(next)
   }
 
   return (
     <form className="grid gap-4 border-t p-3" onSubmit={apply}>
+      {filterError ? (
+        <p className="text-xs text-destructive" role="alert">
+          {filterError}
+        </p>
+      ) : null}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {offerFilterKeys.map((key) => {
           const field = filterFields[key]
@@ -352,10 +375,79 @@ export function QuotesPage() {
                 </TableBody>
               </Table>
               {queue ? (
-                <p className="text-sm text-muted-foreground tabular-nums">
-                  Showing {offers.length} of {queue.total}
-                  {queue.total > offers.length ? '. Search or filter to find the rest.' : ''}
-                </p>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <p className="text-sm text-muted-foreground tabular-nums">
+                    Showing {queue.offset + 1}–{queue.offset + offers.length} of {queue.total}
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={offers.length === 0}
+                      onClick={() => {
+                        downloadCsv(
+                          `farmbridge-quotes-${status}.csv`,
+                          [
+                            'Quote ID',
+                            'Farmer',
+                            'Phone',
+                            'Village',
+                            'Mandal',
+                            'Offer (INR/kg)',
+                            'Base (INR/kg)',
+                            'Quantity (quintals)',
+                            'Moisture (%)',
+                            'Bean Count (/100g)',
+                            'Ready On',
+                            'Status',
+                            'Submitted At',
+                          ],
+                          offers.map((offer) => [
+                            offer.id,
+                            farmerLabel(offer),
+                            offer.farmerPhoneNumber ?? '',
+                            offer.farmerVillage ?? '',
+                            offer.farmerMandal ?? '',
+                            offer.offeredPricePerKg,
+                            offer.basePricePerKg,
+                            offer.quantityQuintals,
+                            offer.moisturePercent,
+                            offer.beanCountPer100g,
+                            formatDateForIndia(offer.readyOn),
+                            offer.status,
+                            formatSubmittedAt(offer.submittedAt),
+                          ]),
+                        )
+                        toastSuccess(`Exported ${offers.length} quotes to CSV.`)
+                      }}
+                    >
+                      <DownloadSimpleIcon data-icon="inline-start" aria-hidden />
+                      Export CSV
+                    </Button>
+                    {queue.offset > 0 || queue.hasMore ? (
+                      <>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={queue.offset === 0}
+                          onClick={() =>
+                            updateSearch({ offset: Math.max(0, queue.offset - queue.limit) || undefined })
+                          }
+                        >
+                          Previous
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={!queue.hasMore}
+                          onClick={() => updateSearch({ offset: queue.offset + queue.limit })}
+                        >
+                          Next
+                        </Button>
+                      </>
+                    ) : null}
+                  </div>
+                </div>
               ) : null}
             </>
           )}

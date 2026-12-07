@@ -575,19 +575,21 @@ export default function QuoteScreen() {
   function validate(): FieldErrors<QuoteErrorKey> {
     const errors: FieldErrors<QuoteErrorKey> = {};
 
+    const quantity = fields.quantity.trim();
+    const offeredPrice = fields.offeredPricePerKg.trim();
     const quantityPattern =
       quantityUnit === "quintal"
         ? /^\d{1,7}(?:\.\d{1,2})?$/
         : /^\d{1,9}(?:\.\d{1,3})?$/;
-    if (!quantityPattern.test(fields.quantity) || Number(fields.quantity) <= 0) {
+    if (!quantityPattern.test(quantity) || Number(quantity) <= 0) {
       errors.quantity =
         quantityUnit === "quintal"
           ? "Enter how many quintals, for example 2.5."
           : "Enter how many kg, for example 250.";
     }
-    if (!/^\d{1,10}(?:\.\d{1,2})?$/.test(fields.offeredPricePerKg)) {
+    if (!/^\d{1,10}(?:\.\d{1,2})?$/.test(offeredPrice)) {
       errors.offeredPricePerKg = "Enter your price in rupees, for example 250 or 250.50.";
-    } else if (price && Number(fields.offeredPricePerKg) < Number(price.basePricePerKg)) {
+    } else if (price && Number(offeredPrice) < Number(price.basePricePerKg)) {
       // The server checks this too; catching it here saves a round trip and a confusing late error.
       errors.offeredPricePerKg = `Your price must be at least today's base price of ₹${formatPricePerKg(price.basePricePerKg)} per kg.`;
     }
@@ -819,14 +821,15 @@ export default function QuoteScreen() {
             <Button
               label="Change my open quote  →"
               onPress={() => {
-                // Re-pick the address from the open quote once its details load.
+                // Re-pick the address and bank account from the open quote once its details load.
                 setSelectedAddressId(null);
+                setSelectedBankId(null);
                 setError(null);
                 router.setParams({ offerId: openQuote.id });
               }}
             />
           </Card>
-        ) : priceError ? (
+        ) : priceError && !price ? (
           <Card style={styles.formCard}>
             <ThemedText themeColor="textSecondary">{priceError}</ThemedText>
             <Button label="Retry" variant="outline" onPress={() => void priceQuery.refetch()} />

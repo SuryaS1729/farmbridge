@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { apiRequest, getErrorMessage } from '@/lib/api'
 import { formatSubmittedAt } from '@/lib/format'
 import { queryKeys } from '@/lib/queries'
-import { toastSuccess } from '@/lib/toast'
+import { toastError, toastSuccess } from '@/lib/toast'
 import { useNow } from '@/lib/use-now'
 
 type BankDetails = {
@@ -49,7 +49,7 @@ async function copy(value: string, what: string) {
     await navigator.clipboard.writeText(value)
     toastSuccess(`${what} copied`)
   } catch {
-    toastSuccess(`Couldn't copy the ${what.toLowerCase()}. Select it and copy instead.`)
+    toastError(`Couldn't copy the ${what.toLowerCase()}. Select it and copy instead.`)
   }
 }
 

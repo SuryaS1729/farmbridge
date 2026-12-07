@@ -16,7 +16,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { apiRequest, getErrorMessage } from '@/lib/api'
-import { formatDateForIndia, formatPrice, formatSubmittedAt } from '@/lib/format'
+import { formatDateForIndia, formatPrice, formatRupees, formatSubmittedAt } from '@/lib/format'
 import { queryKeys } from '@/lib/queries'
 
 type FarmerProfile = {
@@ -62,6 +62,12 @@ type FarmerQuote = {
   collectedOn: string | null
   collectedWeightKg: string | null
   collectedWeightQuintals: string | null
+  acceptedWeightKg: string | null
+  acceptedWeightQuintals: string | null
+  payableAmount: string | null
+  paidAmount: string | null
+  outstandingAmount: string | null
+  paymentStatus: 'not_inspected' | 'unpaid' | 'part_paid' | 'paid' | null
 }
 
 type FarmerDetail = {
@@ -344,6 +350,18 @@ export function FarmerDetailPage() {
                                     ? `Collected ${quote.collectedWeightQuintals} qtl on ${formatDateForIndia(quote.collectedOn)}`
                                     : 'Not collected'}
                                 </span>
+                                {quote.acceptedWeightQuintals ? (
+                                  <span className="text-muted-foreground">
+                                    Accepted {quote.acceptedWeightQuintals} qtl
+                                  </span>
+                                ) : null}
+                                {quote.payableAmount ? (
+                                  <span className={quote.paymentStatus === 'paid' ? 'font-medium text-primary' : 'font-medium'}>
+                                    {quote.paymentStatus === 'paid'
+                                      ? `Paid ${formatRupees(quote.payableAmount)}`
+                                      : `${formatRupees(quote.paidAmount ?? '0')} / ${formatRupees(quote.payableAmount)} paid`}
+                                  </span>
+                                ) : null}
                               </div>
                             ) : (
                               <span className="text-muted-foreground">—</span>

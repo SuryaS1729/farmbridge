@@ -4,5 +4,9 @@ import { Toast } from '@base-ui/react/toast'
 export const toastManager = Toast.createToastManager()
 
 export function toastSuccess(title: string) {
-  toastManager.add({ title })
+  toastManager.add({ title, type: 'success' })
+}
+
+export function toastError(title: string) {
+  toastManager.add({ title, type: 'error' })
 }

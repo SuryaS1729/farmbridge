@@ -155,6 +155,7 @@ export default function AddressesScreen() {
         <View style={styles.topline}>
           <Pressable
             accessibilityRole="button"
+            hitSlop={10}
             onPress={() => router.back()}
             style={styles.backButton}
           >
@@ -174,7 +175,7 @@ export default function AddressesScreen() {
 
         {loading ? (
           <ActivityIndicator />
-        ) : loadError ? (
+        ) : loadError && !addressResult.data ? (
           <Card style={styles.formBox}>
             <ThemedText themeColor="textSecondary">{loadError}</ThemedText>
             <Button

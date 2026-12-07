@@ -2,11 +2,14 @@ import type { QueryClient } from '@tanstack/react-query'
 import { createRootRouteWithContext, createRoute, createRouter, Link } from '@tanstack/react-router'
 
 import { AdminLayout } from '@/admin-layout'
+import { Button } from '@/components/ui/button'
 import { defaultDealListQueryOptions, validateDealsSearch } from '@/lib/deals'
 import { defaultOfferQueueQueryOptions, validateQuotesSearch } from '@/lib/offers'
 import { todayPriceQueryOptions } from '@/lib/price'
 import { queryClient } from '@/lib/queries'
+import { AuditLogPage, auditLogsQueryOptions } from '@/pages/audit'
 import { DealsPage } from '@/pages/deals'
+import { DispatchPage, dispatchQueryOptions } from '@/pages/dispatch'
 import { FarmerDetailPage, farmerDetailQueryOptions } from '@/pages/farmer-detail'
 import { FarmersPage, farmersQueryOptions } from '@/pages/farmers'
 import { QuotesPage } from '@/pages/quotes'
@@ -64,6 +67,13 @@ const dealsRoute = createRoute({
   loader: ({ context }) => prime(context.queryClient.ensureQueryData(defaultDealListQueryOptions)),
 })
 
+const dispatchRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/dispatch',
+  component: DispatchPage,
+  loader: ({ context }) => prime(context.queryClient.ensureQueryData(dispatchQueryOptions('today'))),
+})
+
 const farmersRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/farmers',
@@ -79,7 +89,22 @@ const farmerDetailRoute = createRoute({
     prime(context.queryClient.ensureQueryData(farmerDetailQueryOptions(params.farmerId))),
 })
 
-const routeTree = rootRoute.addChildren([todayRoute, quotesRoute, dealsRoute, farmersRoute, farmerDetailRoute])
+const auditRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/audit',
+  component: AuditLogPage,
+  loader: ({ context }) => prime(context.queryClient.ensureQueryData(auditLogsQueryOptions('all', 0))),
+})
+
+const routeTree = rootRoute.addChildren([
+  todayRoute,
+  quotesRoute,
+  dealsRoute,
+  dispatchRoute,
+  farmersRoute,
+  farmerDetailRoute,
+  auditRoute,
+])
 
 export const router = createRouter({
   routeTree,
@@ -88,6 +113,22 @@ export const router = createRouter({
   defaultPreload: 'intent',
   // TanStack Query owns caching and freshness; the router shouldn't keep its own copy.
   defaultPreloadStaleTime: 0,
+  defaultErrorComponent: ({ error, reset }) => (
+    <section className="mx-auto grid w-full max-w-4xl flex-1 content-start gap-3 px-4 py-8 sm:px-8">
+      <h1 className="font-heading text-2xl">Something went wrong on this page.</h1>
+      <p className="text-sm text-muted-foreground">
+        {error instanceof Error ? error.message : 'An unexpected error occurred.'}
+      </p>
+      <div className="flex gap-2">
+        <Button size="sm" variant="outline" onClick={reset}>
+          Try again
+        </Button>
+        <Link to="/" className="inline-flex items-center px-3 text-sm underline">
+          Back to Today
+        </Link>
+      </div>
+    </section>
+  ),
   // Shown only if a page's data takes over a second; fast loads just swap pages.
   defaultPendingComponent: () => (
     <div className="flex min-h-40 flex-1 items-center justify-center text-xs text-muted-foreground" aria-live="polite">

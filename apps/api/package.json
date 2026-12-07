@@ -5,7 +5,9 @@
     "dev": "wrangler dev",
     "deploy": "wrangler deploy --minify",
     "cf-typegen": "wrangler types --env-interface CloudflareBindings",
-    "openapi": "tsx scripts/export-openapi.ts"
+    "openapi": "tsx scripts/export-openapi.ts",
+    "check-types": "tsc --noEmit",
+    "test": "vitest run"
   },
   "dependencies": {
     "@better-auth/drizzle-adapter": "^1.7.12",
@@ -23,6 +25,7 @@
     "dotenv": "^18.0.9",
     "drizzle-kit": "^0.31.11",
     "tsx": "^4.23.15",
+    "vitest": "^5.1.2",
     "wrangler": "^4.150.0"
   }
 }

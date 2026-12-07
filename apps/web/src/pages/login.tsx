@@ -16,7 +16,7 @@ import { InputOTP, InputOTPGroup, InputOTPSlot } from '@/components/ui/input-otp
 import { Label } from '@/components/ui/label'
 import { apiRequest, getErrorMessage } from '@/lib/api'
 
-const INITIAL_PHONE_NUMBER = '+919491234567'
+const INITIAL_PHONE_NUMBER = import.meta.env.DEV ? '+919491234567' : ''
 
 export function LoginPage({
   onSignedIn,
@@ -33,8 +33,7 @@ export function LoginPage({
   const [error, setError] = useState<string | null>(initialError ?? null)
   const [notice, setNotice] = useState<string | null>(null)
 
-  async function sendOtp(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault()
+  async function requestOtp() {
     setError(null)
     setNotice(null)
 
@@ -51,12 +50,21 @@ export function LoginPage({
       })
       setOtp('')
       setOtpSent(true)
-      setNotice('One-time code sent. In local development, check the API terminal.')
+      setNotice(
+        import.meta.env.DEV
+          ? 'One-time code sent. In local development, check the API terminal.'
+          : 'One-time verification code sent to your phone.',
+      )
     } catch (requestError) {
       setError(getErrorMessage(requestError))
     } finally {
       setBusy(false)
     }
+  }
+
+  async function sendOtp(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    await requestOtp()
   }
 
   async function verifyOtp(event: React.FormEvent<HTMLFormElement>) {
@@ -65,7 +73,7 @@ export function LoginPage({
     setNotice(null)
 
     if (!/^\d{6}$/.test(otp)) {
-      setError('Enter the six-digit code from the API terminal.')
+      setError('Enter the six-digit verification code.')
       return
     }
 
@@ -77,7 +85,7 @@ export function LoginPage({
       })
       await onSignedIn()
     } catch (requestError) {
-      setOtpSent(false)
+      setOtp('')
       setError(getErrorMessage(requestError))
     } finally {
       setBusy(false)
@@ -152,24 +160,39 @@ export function LoginPage({
                     ))}
                   </InputOTPGroup>
                 </InputOTP>
-                <p className="text-xs text-muted-foreground">
-                  Local development codes are printed in the API terminal.
-                </p>
+                {import.meta.env.DEV ? (
+                  <p className="text-xs text-muted-foreground">
+                    Local development codes are printed in the API terminal.
+                  </p>
+                ) : null}
                 <Button type="submit" disabled={busy}>
                   {busy ? 'Verifying…' : 'Verify and continue'}
                 </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  onClick={() => {
-                    setOtpSent(false)
-                    setOtp('')
-                    setError(null)
-                    setNotice(null)
-                  }}
-                >
-                  Use a different number
-                </Button>
+                <div className="flex items-center justify-between gap-2">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => void requestOtp()}
+                  >
+                    Resend code
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => {
+                      setOtpSent(false)
+                      setOtp('')
+                      setError(null)
+                      setNotice(null)
+                    }}
+                  >
+                    Use a different number
+                  </Button>
+                </div>
               </form>
             ) : (
               <form className="grid gap-3" onSubmit={sendOtp}>

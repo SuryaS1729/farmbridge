@@ -46,7 +46,7 @@ export default function PriceHistoryScreen() {
   const insets = useSafeAreaInsets();
   const theme = useTheme();
   const params = useLocalSearchParams<{ unit?: string }>();
-  const unit = params.unit === "quintal" ? "quintal" : "kg";
+  const [unit, setUnit] = useState<"kg" | "quintal">(params.unit === "quintal" ? "quintal" : "kg");
   const [range, setRange] = useState<PriceHistoryRange>("month");
 
   const query = useQuery(priceHistoryQuery(range));
@@ -107,12 +107,19 @@ export default function PriceHistoryScreen() {
         scrollEnabled={!isActive}
       >
         <View style={styles.topline}>
-          <Pressable accessibilityRole="button" onPress={() => router.back()} style={styles.backButton}>
+          <Pressable accessibilityRole="button" hitSlop={10} onPress={() => router.back()} style={styles.backButton}>
             <ThemedText type="smallBold">← Back</ThemedText>
           </Pressable>
-          <ThemedText type="label" themeColor="textSecondary">
-            PER {unit.toUpperCase()}
-          </ThemedText>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Switch price unit, currently per ${unit}`}
+            hitSlop={10}
+            onPress={() => setUnit((current) => (current === "kg" ? "quintal" : "kg"))}
+          >
+            <ThemedText type="label" style={{ color: theme.accent }}>
+              PER {unit.toUpperCase()} ⇄
+            </ThemedText>
+          </Pressable>
         </View>
 
         <ThemedText type="title">Cocoa price history</ThemedText>
@@ -129,7 +136,7 @@ export default function PriceHistoryScreen() {
             <View style={styles.state}>
               <ActivityIndicator color={theme.accent} />
             </View>
-          ) : error ? (
+          ) : error && !query.data ? (
             <View style={styles.stateBox}>
               <ThemedText themeColor="textSecondary">{error}</ThemedText>
               <Button

@@ -26,14 +26,17 @@ if (Platform.OS !== 'web') {
   onlineManager.setEventListener((setOnline) => {
     let initialized = false;
 
+    const isReachable = (state: Network.NetworkState) =>
+      Boolean(state.isConnected) && state.isInternetReachable !== false;
+
     const subscription = Network.addNetworkStateListener((state) => {
       initialized = true;
-      setOnline(!!state.isConnected);
+      setOnline(isReachable(state));
     });
 
     Network.getNetworkStateAsync()
       .then((state) => {
-        if (!initialized) setOnline(!!state.isConnected);
+        if (!initialized) setOnline(isReachable(state));
       })
       .catch(() => {
         // getNetworkStateAsync can reject on some platforms; the listener still covers changes.

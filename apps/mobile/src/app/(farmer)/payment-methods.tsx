@@ -156,7 +156,7 @@ export default function PaymentMethodsScreen() {
         keyboardShouldPersistTaps="handled"
       >
         <View style={styles.topline}>
-          <Pressable accessibilityRole="button" onPress={() => router.back()} style={styles.backButton}>
+          <Pressable accessibilityRole="button" hitSlop={10} onPress={() => router.back()} style={styles.backButton}>
             <ThemedText type="smallBold">← Profile</ThemedText>
           </Pressable>
           <ThemedText type="label" themeColor="textSecondary">
@@ -173,7 +173,7 @@ export default function PaymentMethodsScreen() {
 
         {loading ? (
           <ActivityIndicator />
-        ) : loadError ? (
+        ) : loadError && !accountsResult.data ? (
           <Card style={styles.formBox}>
             <ThemedText themeColor="textSecondary">{loadError}</ThemedText>
             <Button label="Try again" variant="outline" onPress={() => void accountsResult.refetch()} />

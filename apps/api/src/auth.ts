@@ -9,16 +9,16 @@ type AuthDatabase = ReturnType<typeof createDb>["db"];
 
 export function createAuth(
   db: AuthDatabase,
-  config: { secret: string; baseURL: string },
+  config: { secret: string; baseURL: string; trustedOrigins?: string[] },
 ) {
+  const webOrigins = config.trustedOrigins ?? [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+  ];
   return betterAuth({
     secret: config.secret,
     baseURL: config.baseURL,
-    trustedOrigins: [
-      "farmer://",
-      "http://localhost:5173",
-      "http://127.0.0.1:5173",
-    ],
+    trustedOrigins: ["farmer://", ...webOrigins],
     database: drizzleAdapter(db, {
       provider: "pg",
       schema

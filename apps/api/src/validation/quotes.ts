@@ -21,7 +21,10 @@ export const publishDailyPriceSchema = z.discriminatedUnion("priceUnit", [
   z
     .object({
       priceUnit: z.literal("quintal"),
-      basePrice: z.string().regex(moneyPattern, "Enter a quintal price with up to two decimal places."),
+      basePrice: z
+        .string()
+        .regex(moneyPattern, "Enter a quintal price with up to two decimal places.")
+        .refine((value) => decimalToCents(value) > 0n, "Price must be greater than zero."),
     })
     .strict(),
   z
@@ -29,7 +32,8 @@ export const publishDailyPriceSchema = z.discriminatedUnion("priceUnit", [
       priceUnit: z.literal("kg"),
       basePrice: z
         .string()
-        .regex(kilogramPricePattern, "Enter a kg price with up to four decimal places."),
+        .regex(kilogramPricePattern, "Enter a kg price with up to four decimal places.")
+        .refine((value) => decimalToTenThousandths(value) > 0n, "Price must be greater than zero."),
     })
     .strict(),
 ]);
@@ -41,7 +45,10 @@ const sharedOfferFields = {
   // Exactly one of these is required too: the account to be paid into.
   bankDetailId: z.string().uuid().optional(),
   newBankDetails: saveBankDetailsSchema.optional(),
-  offeredPricePerKg: z.string().regex(moneyPattern, "Enter a price with up to two decimal places."),
+  offeredPricePerKg: z
+    .string()
+    .regex(moneyPattern, "Enter a price with up to two decimal places.")
+    .refine((value) => decimalToCents(value) > 0n, "Price must be greater than zero."),
   moisturePercent: z.number().finite().min(0).max(100),
   beanCountPer100g: z.number().finite().positive(),
   readyOn: z

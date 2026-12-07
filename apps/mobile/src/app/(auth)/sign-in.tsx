@@ -66,6 +66,7 @@ export default function SignInScreen() {
   }, [otpSent]);
 
   async function sendCode() {
+    if (sending) return;
     if (phoneDigits.length !== PHONE_LENGTH) {
       setError(`Enter your ${PHONE_LENGTH}-digit mobile number.`);
       return;
@@ -96,6 +97,7 @@ export default function SignInScreen() {
   }
 
   async function verifyCode(value: string) {
+    if (verifying) return;
     if (value.length !== OTP_LENGTH) {
       setError(`Enter the ${OTP_LENGTH}-digit code.`);
       return;
@@ -180,6 +182,10 @@ export default function SignInScreen() {
                 type="numeric"
                 autoFocus
                 disabled={verifying}
+                textInputProps={{
+                  textContentType: "oneTimeCode",
+                  autoComplete: "sms-otp",
+                }}
                 onTextChange={(text) => {
                   setCode(text);
                   // Clearing the boxes after a wrong code must not hide its error.
@@ -243,7 +249,8 @@ export default function SignInScreen() {
                   style={[styles.phoneInput, { color: theme.text }]}
                   value={formatPhone(phoneDigits)}
                   onChangeText={(text) => {
-                    setPhoneDigits(text.replace(/\D/g, "").slice(0, PHONE_LENGTH));
+                    const digits = text.replace(/\D/g, "");
+                    setPhoneDigits(digits.length > PHONE_LENGTH ? digits.slice(-PHONE_LENGTH) : digits);
                     setError(null);
                   }}
                   placeholder="98765 43210"

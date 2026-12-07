@@ -85,7 +85,7 @@ export type OrderStatus = {
 
 function terms(quintals: string | null, kg: string | null, pricePerKg: string | null) {
   if (!quintals || !kg || !pricePerKg) return null;
-  return `${formatQuantity(quintals, kg)} at ₹${formatPricePerKg(pricePerKg)}/kg`;
+  return `${formatPricePerKg(kg)} kg × ₹${formatPricePerKg(pricePerKg)}/kg`;
 }
 
 /** Whole days from one ISO date to another. */
@@ -179,26 +179,32 @@ export function dealOrderStatus(deal: FarmerDeal): OrderStatus {
           ? ` ${accepted} of ${formatQuantity(deal.collectedWeightQuintals, deal.collectedWeightKg)} was accepted.`
           : "";
       switch (deal.paymentStatus) {
-        case "not_inspected":
+        case "not_inspected": {
+          const collectedDate = deal.collectedOn ? formatDateForIndia(deal.collectedOn) : "recently";
           return make(
             "collected",
             "Cocoa collected",
             `${
               deal.collectedWeightQuintals && deal.collectedWeightKg
-                ? `The driver collected ${formatQuantity(deal.collectedWeightQuintals, deal.collectedWeightKg)} on ${formatDateForIndia(deal.collectedOn!)}.`
-                : `The driver collected it on ${formatDateForIndia(deal.collectedOn!)}.`
+                ? `The driver collected ${formatQuantity(deal.collectedWeightQuintals, deal.collectedWeightKg)} on ${collectedDate}.`
+                : `The driver collected it on ${collectedDate}.`
             } The buying team will check it, then pay you.`,
           );
+        }
         case "unpaid":
           return make(
             "payment_due",
             "Payment on the way",
-            `${formatRupeeAmount(deal.payableAmount!)} will be sent to your bank account.${acceptedNote}`,
+            deal.payableAmount
+              ? `${formatRupeeAmount(deal.payableAmount)} will be sent to your bank account.${acceptedNote}`
+              : `Payment will be sent to your bank account.${acceptedNote}`,
           );
         case "part_paid":
           return make(
             "part_paid",
-            `${formatRupeeAmount(deal.paidAmount)} paid, ${formatRupeeAmount(deal.outstandingAmount!)} to go`,
+            deal.outstandingAmount
+              ? `${formatRupeeAmount(deal.paidAmount)} paid, ${formatRupeeAmount(deal.outstandingAmount)} to go`
+              : `${formatRupeeAmount(deal.paidAmount)} paid`,
             `The rest will be sent to your bank account.${acceptedNote}`,
           );
         case "paid": {
@@ -206,7 +212,7 @@ export function dealOrderStatus(deal: FarmerDeal): OrderStatus {
           return make(
             "paid",
             "Fully paid",
-            `You received ${formatRupeeAmount(deal.paidAmount)}${last ? `. Last payment on ${formatDateForIndia(last.paidOn)}` : ""}.`,
+            last ? formatDateForIndia(last.paidOn) : "",
           );
         }
       }

@@ -19,55 +19,76 @@ import { ThemedView } from "@/components/themed-view";
 import { Space } from "@/constants/theme";
 import { useRefreshOnFocus } from "@/hooks/use-refresh-on-focus";
 import { useTheme } from "@/hooks/use-theme";
-import { dealSteps, dealTotal, describeDeal, isDeal, type FarmerDeal } from "@/lib/deals";
+import { dealSteps, dealTotal, describeDeal, formatTimestampDate, isDeal, type FarmerDeal } from "@/lib/deals";
 import { formatDateForIndia, formatPricePerKg, formatQuantity } from "@/lib/farmbridge-api";
 import { loadState, queryKeys, quotesQuery } from "@/lib/queries";
 
 function DealStatus({ deal }: { deal: FarmerDeal }) {
+  const theme = useTheme();
   const summary = describeDeal(deal);
   const total = dealTotal(deal);
-  const needsAddress = !deal.pickupLocation && deal.dealStatus === "open" && !deal.collectedOn;
+  const isOpen = deal.dealStatus === "open";
+  const needsAddress = !deal.pickupLocation && isOpen && !deal.collectedOn;
 
-  const progress = (
-    <Card key="progress">
-      <DealTimeline steps={dealSteps(deal)} />
-    </Card>
-  );
-  const address = (
-    <Card key="address">
+  const logisticsCard = (
+    <Card key="logistics" style={styles.sectionCard}>
       <DealPickupAddress deal={deal} />
+      {deal.dealStatus !== "cancelled" ? (
+        <>
+          <View style={[styles.divider, { backgroundColor: theme.border }]} />
+          <DealBankAccount deal={deal} />
+        </>
+      ) : null}
     </Card>
   );
 
   return (
     <>
-      <View style={styles.intro}>
+      {/* 1. Hero summary: status + money up front */}
+      <Card style={styles.heroCard}>
         <DealStagePill summary={summary} />
-        <ThemedText type="title">{summary.headline}</ThemedText>
-        <ThemedText themeColor="textSecondary">{summary.message}</ThemedText>
-      </View>
-
-      {/* Keyed, so the address card keeps its "updated" note when it moves below the steps. */}
-      {needsAddress ? [address, progress] : [progress, address]}
-
-      <DealPayments deal={deal} />
-
-      {deal.dealStatus === "cancelled" ? null : <DealBankAccount deal={deal} />}
-
-      <Card style={styles.terms}>
         {total ? (
-          <View>
-            <ThemedText type="label" themeColor="textSecondary">{total.label}</ThemedText>
+          <View style={styles.heroAmount}>
             <ThemedText type="price">{total.value}</ThemedText>
+            <ThemedText type="label" themeColor="textSecondary">
+              {total.label}
+            </ThemedText>
           </View>
         ) : null}
-        <ThemedText type="label" themeColor="textSecondary">AGREED TERMS</ThemedText>
+        <View style={styles.heroCopy}>
+          <ThemedText type="subtitle">{summary.headline}</ThemedText>
+          <ThemedText type="small" themeColor="textSecondary">
+            {summary.message}
+          </ThemedText>
+        </View>
+      </Card>
+
+      {/* 2. If action is needed on pickup address, surface logistics immediately */}
+      {needsAddress ? logisticsCard : null}
+
+      {/* 3. Payment breakdown & transfer receipts (once inspected) */}
+      <DealPayments deal={deal} />
+
+      {/* 4. Progress timeline (only while the deal is active) */}
+      {isOpen ? (
+        <Card style={styles.sectionCard}>
+          <ThemedText type="label" themeColor="textSecondary">PROGRESS</ThemedText>
+          <DealTimeline steps={dealSteps(deal)} />
+        </Card>
+      ) : null}
+
+      {/* 5. Pickup & payout account (combined compact card) */}
+      {!needsAddress ? logisticsCard : null}
+
+      {/* 6. Compact deal record */}
+      <Card style={styles.sectionCard}>
+        <ThemedText type="label" themeColor="textSecondary">DEAL DETAILS</ThemedText>
         <View>
           {deal.dealOfferedPricePerKg ? (
-            <DetailRow label="Price" value={`₹${formatPricePerKg(deal.dealOfferedPricePerKg)} / kg`} />
+            <DetailRow label="Agreed price" value={`₹${formatPricePerKg(deal.dealOfferedPricePerKg)} / kg`} />
           ) : null}
           {deal.dealQuantityQuintals && deal.dealQuantityKg ? (
-            <DetailRow label="Quantity" value={formatQuantity(deal.dealQuantityQuintals, deal.dealQuantityKg)} />
+            <DetailRow label="Quoted weight" value={formatQuantity(deal.dealQuantityQuintals, deal.dealQuantityKg)} />
           ) : null}
           {deal.collectedWeightQuintals && deal.collectedWeightKg ? (
             <DetailRow
@@ -75,23 +96,21 @@ function DealStatus({ deal }: { deal: FarmerDeal }) {
               value={formatQuantity(deal.collectedWeightQuintals, deal.collectedWeightKg)}
             />
           ) : null}
+          {deal.acceptedWeightQuintals && deal.acceptedWeightKg ? (
+            <DetailRow
+              label="Accepted weight"
+              value={formatQuantity(deal.acceptedWeightQuintals, deal.acceptedWeightKg)}
+            />
+          ) : null}
           {deal.dealMoisturePercent ? (
             <DetailRow label="Moisture" value={`${formatPricePerKg(deal.dealMoisturePercent)}%`} />
           ) : null}
           {deal.dealBeanCountPer100g ? (
-            <DetailRow label="Bean count" value={`${formatPricePerKg(deal.dealBeanCountPer100g)} per 100 g`} />
+            <DetailRow label="Bean count" value={`${formatPricePerKg(deal.dealBeanCountPer100g)} / 100 g`} />
           ) : null}
           {deal.dealReadyOn ? <DetailRow label="Ready from" value={formatDateForIndia(deal.dealReadyOn)} /> : null}
+          {deal.acceptedAt ? <DetailRow label="Accepted on" value={formatTimestampDate(deal.acceptedAt)} /> : null}
         </View>
-        <ThemedText type="small" themeColor="textSecondary">
-          {deal.dealStatus === "cancelled"
-            ? "These were the terms before the deal was cancelled."
-            : deal.payableAmount
-              ? "The total is the accepted weight times the agreed price."
-              : deal.collectedOn
-                ? "The estimate uses the weight from the scale. The final total uses the weight accepted after the buying team checks it."
-                : "The agreed price won't change, even if the daily price does. The total depends on the weight at pickup."}
-        </ThemedText>
       </Card>
     </>
   );
@@ -101,7 +120,7 @@ export default function DealScreen() {
   const { dealId } = useLocalSearchParams<{ dealId: string }>();
   const insets = useSafeAreaInsets();
   const theme = useTheme();
-  // Only for a refresh the farmer asked for, not background refetches.
+  // Only for a refresh the farmer asked for (pull or button), not background refetches.
   const [refreshing, setRefreshing] = useState(false);
 
   const quotesResult = useQuery(quotesQuery);
@@ -130,6 +149,7 @@ export default function DealScreen() {
       >
         <Pressable
           accessibilityRole="button"
+          hitSlop={10}
           // Opened from Home, Deals or My quotes; with nothing behind it (a link), go to Deals.
           onPress={() => (router.canGoBack() ? router.back() : router.replace("/deals"))}
           style={styles.backButton}
@@ -143,7 +163,7 @@ export default function DealScreen() {
         ) : loading ? (
           <ActivityIndicator color={theme.accent} />
         ) : (
-          <Card style={styles.terms}>
+          <Card style={styles.sectionCard}>
             <ThemedText themeColor="textSecondary">{error ?? "We could not find this deal."}</ThemedText>
             <Button label="Try again" variant="outline" onPress={() => void refresh()} loading={refreshing} />
           </Card>
@@ -156,8 +176,11 @@ export default function DealScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
-  content: { flexGrow: 1, gap: Space.section, paddingHorizontal: Space.page },
+  content: { flexGrow: 1, gap: Space.four, paddingHorizontal: Space.page },
   backButton: { alignSelf: "flex-start", paddingVertical: Space.two, paddingRight: Space.four },
-  intro: { gap: Space.two },
-  terms: { gap: Space.three },
+  heroCard: { gap: Space.three },
+  heroAmount: { gap: Space.half },
+  heroCopy: { gap: Space.one },
+  sectionCard: { gap: Space.three },
+  divider: { height: StyleSheet.hairlineWidth },
 });

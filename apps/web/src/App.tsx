@@ -1,8 +1,10 @@
 import { RouterProvider } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
+import { ErrorBoundary } from '@/components/error-boundary'
 import { AdminAuthContext } from '@/lib/admin-auth'
-import { apiRequest, getErrorMessage, type AdminSession } from '@/lib/api'
+import { apiRequest, getErrorMessage, setUnauthorizedHandler, type AdminSession } from '@/lib/api'
+import { queryClient } from '@/lib/queries'
 import { LoginPage } from '@/pages/login'
 import { router } from '@/router'
 
@@ -41,6 +43,15 @@ function App() {
     }
   }, [checkAdminSession])
 
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      queryClient.clear()
+      setSession(null)
+      setSessionError('Your session expired. Sign in again to continue.')
+    })
+    return () => setUnauthorizedHandler(null)
+  }, [])
+
   const signOut = useCallback(async () => {
     setSigningOut(true)
     setSignOutError(null)
@@ -58,6 +69,7 @@ function App() {
         throw new Error('Your session is still active. Please try again.')
       }
 
+      queryClient.clear()
       setSession(null)
       setSessionError(null)
     } catch (error) {
@@ -84,13 +96,19 @@ function App() {
   }
 
   if (!session) {
-    return <LoginPage onSignedIn={checkAdminSession} initialError={sessionError} />
+    return (
+      <ErrorBoundary>
+        <LoginPage onSignedIn={checkAdminSession} initialError={sessionError} />
+      </ErrorBoundary>
+    )
   }
 
   return (
-    <AdminAuthContext.Provider value={auth}>
-      <RouterProvider router={router} />
-    </AdminAuthContext.Provider>
+    <ErrorBoundary>
+      <AdminAuthContext.Provider value={auth}>
+        <RouterProvider router={router} />
+      </AdminAuthContext.Provider>
+    </ErrorBoundary>
   )
 }
 

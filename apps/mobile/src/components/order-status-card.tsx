@@ -76,6 +76,7 @@ export function OrderStatusCard({
 }) {
   const theme = useTheme();
   const cancelled = status.stage === "cancelled";
+  const paid = status.stage === "paid";
   const stepLabel = cancelled
     ? "CANCELLED"
     : status.step > ORDER_STEPS.length
@@ -84,45 +85,70 @@ export function OrderStatusCard({
 
   const card = (
     <Card style={[styles.card, width !== undefined && (status.dealId ? styles.fill : { width })]}>
-      <View style={styles.heading}>
-        <ThemedText type="label" themeColor="textSecondary">
-          {status.eyebrow}
-        </ThemedText>
-        <ThemedText type="label" themeColor="textSecondary">
-          {stepLabel}
-        </ThemedText>
-      </View>
-
-      <View style={styles.body}>
-        <OrderStatusArt stage={status.stage} />
-        <View style={styles.text}>
-          <ThemedText type="figure">{status.headline}</ThemedText>
-          {status.terms ? (
-            <ThemedText type="small" themeColor="textSecondary">
-              {status.terms}
+      {paid ? (
+        <View style={styles.body}>
+          <OrderStatusArt stage={status.stage} />
+          <View style={styles.text}>
+            <ThemedText type="label" style={{ color: theme.accent }}>
+              FULLY PAID
             </ThemedText>
-          ) : null}
-          {status.total ? (
-            <ThemedText type="smallBold">
-              {status.total.label}: {status.total.value}
+            <ThemedText type="subtitle">
+              {status.total ? status.total.value : status.headline}
             </ThemedText>
-          ) : null}
+            {status.terms ? (
+              <ThemedText type="small" themeColor="textSecondary">
+                {status.terms}
+              </ThemedText>
+            ) : null}
+            {status.message ? (
+              <View
+                style={[
+                  styles.datePill,
+                  { backgroundColor: theme.backgroundSubtle, borderColor: theme.border },
+                ]}
+              >
+                <ThemedText type="small" themeColor="textSecondary">
+                  {status.message}
+                </ThemedText>
+              </View>
+            ) : null}
+          </View>
+          {status.dealId ? <Icon name="chevronRight" color={theme.textSecondary} /> : null}
         </View>
-        {status.dealId ? <Icon name="chevronRight" color={theme.textSecondary} /> : null}
-      </View>
+      ) : (
+        <>
+          <View style={styles.body}>
+            <OrderStatusArt stage={status.stage} />
+            <View style={styles.text}>
+              <ThemedText type="figure">{status.headline}</ThemedText>
+              {status.terms ? (
+                <ThemedText type="small" themeColor="textSecondary">
+                  {status.terms}
+                </ThemedText>
+              ) : null}
+              {status.total ? (
+                <ThemedText type="smallBold">
+                  {status.total.label}: {status.total.value}
+                </ThemedText>
+              ) : null}
+            </View>
+            {status.dealId ? <Icon name="chevronRight" color={theme.textSecondary} /> : null}
+          </View>
 
-      {cancelled ? null : <OrderProgress step={status.step} />}
+          {cancelled ? null : <OrderProgress step={status.step} />}
 
-      <ThemedText themeColor="textSecondary">{status.message}</ThemedText>
+          <ThemedText themeColor="textSecondary">{status.message}</ThemedText>
 
-      {status.action ? (
-        <Button
-          label={status.action.label}
-          variant={status.action.primary ? undefined : "outline"}
-          onPress={() => runAction(status.action!)}
-          disabled={status.action.kind === "edit_quote" && actionDisabled}
-        />
-      ) : null}
+          {status.action ? (
+            <Button
+              label={status.action.label}
+              variant={status.action.primary ? undefined : "outline"}
+              onPress={() => runAction(status.action!)}
+              disabled={status.action.kind === "edit_quote" && actionDisabled}
+            />
+          ) : null}
+        </>
+      )}
     </Card>
   );
 
@@ -206,9 +232,16 @@ const styles = StyleSheet.create({
   // Side by side, a deal's card fills its row's height so all cards line up.
   fill: { flex: 1 },
   pressed: { opacity: 0.7 },
-  heading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: Space.two },
   body: { flexDirection: "row", alignItems: "center", gap: Space.four },
   text: { flex: 1, gap: Space.one },
+  datePill: {
+    alignSelf: "flex-start",
+    paddingHorizontal: Space.two,
+    paddingVertical: 2,
+    borderRadius: Radius.round,
+    borderWidth: StyleSheet.hairlineWidth,
+    marginTop: Space.half,
+  },
   progress: { flexDirection: "row", gap: Space.one + Space.half },
   progressStep: { flex: 1, gap: Space.one + Space.half },
   bar: { height: 4, borderRadius: Radius.round },

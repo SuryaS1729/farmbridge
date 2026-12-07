@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import {
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   View,
@@ -42,10 +43,28 @@ export default function FarmerHomeScreen() {
   const profile = useQuery(profileQuery);
   const firstName = profile.data?.profile?.aadhaarName?.trim().split(/\s+/)[0];
   const loadingPrice = priceQuery.isPending;
+  const [refreshing, setRefreshing] = useState(false);
+
+  async function onRefresh() {
+    setRefreshing(true);
+    try {
+      await Promise.all([priceQuery.refetch(), quotesResult.refetch(), profile.refetch()]);
+    } finally {
+      setRefreshing(false);
+    }
+  }
 
   return (
     <ThemedView style={styles.screen}>
       <ScrollView
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => void onRefresh()}
+            tintColor={theme.accent}
+            colors={[theme.accent]}
+          />
+        }
         contentContainerStyle={[
           styles.content,
           {
@@ -80,7 +99,8 @@ export default function FarmerHomeScreen() {
         </View>
 
         <LivePriceCard query={priceQuery} unit={priceUnit} onUnitChange={setPriceUnit}>
-          {openQuote ? null : (
+          {/* No price yet: nothing to offer against, so leave the card bare rather than show a dead button. */}
+          {openQuote || (!loadingPrice && !price) ? null : (
             <Button
               label="Make a cocoa offer  →"
               // Opens the form in the unit the farmer is viewing the price in.

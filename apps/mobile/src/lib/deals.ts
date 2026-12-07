@@ -101,28 +101,34 @@ export function describeDeal(deal: FarmerDeal): DealSummary {
     }
     case "collected":
       switch (deal.paymentStatus) {
-        case "not_inspected":
+        case "not_inspected": {
+          const collectedDate = deal.collectedOn ? formatDateForIndia(deal.collectedOn) : "recently";
           return {
             label: "COLLECTED",
             headline: "Your cocoa was collected",
             message: `${
               deal.collectedWeightQuintals && deal.collectedWeightKg
-                ? `The driver collected ${formatQuantity(deal.collectedWeightQuintals, deal.collectedWeightKg)} on ${formatDateForIndia(deal.collectedOn!)}.`
-                : `The driver collected it on ${formatDateForIndia(deal.collectedOn!)}.`
+                ? `The driver collected ${formatQuantity(deal.collectedWeightQuintals, deal.collectedWeightKg)} on ${collectedDate}.`
+                : `The driver collected it on ${collectedDate}.`
             } The buying team will check it, then pay you.`,
             highlighted: true,
           };
+        }
         case "unpaid":
           return {
             label: "PAYMENT DUE",
             headline: "Payment on the way",
-            message: `${formatRupeeAmount(deal.payableAmount!)} will be sent to your bank account.`,
+            message: deal.payableAmount
+              ? `${formatRupeeAmount(deal.payableAmount)} will be sent to your bank account.`
+              : "Payment will be sent to your bank account.",
             highlighted: true,
           };
         case "part_paid":
           return {
             label: "PART PAID",
-            headline: `${formatRupeeAmount(deal.paidAmount)} paid, ${formatRupeeAmount(deal.outstandingAmount!)} to go`,
+            headline: deal.outstandingAmount
+              ? `${formatRupeeAmount(deal.paidAmount)} paid, ${formatRupeeAmount(deal.outstandingAmount)} to go`
+              : `${formatRupeeAmount(deal.paidAmount)} paid`,
             message: "The rest will be sent to your bank account.",
             highlighted: true,
           };
@@ -185,9 +191,13 @@ export function dealSteps(deal: FarmerDeal): DealStep[] {
       deal.paymentStatus === "paid"
         ? `${formatRupeeAmount(deal.paidAmount)}${lastPayment ? ` · ${formatDateForIndia(lastPayment.paidOn)}` : ""}`
         : deal.paymentStatus === "part_paid"
-          ? `${formatRupeeAmount(deal.paidAmount)} of ${formatRupeeAmount(deal.payableAmount!)} paid`
+          ? deal.payableAmount
+            ? `${formatRupeeAmount(deal.paidAmount)} of ${formatRupeeAmount(deal.payableAmount)} paid`
+            : `${formatRupeeAmount(deal.paidAmount)} paid`
           : deal.paymentStatus === "unpaid"
-            ? `${formatRupeeAmount(deal.payableAmount!)} on the way`
+            ? deal.payableAmount
+              ? `${formatRupeeAmount(deal.payableAmount)} on the way`
+              : "Payment on the way"
             : collected
               ? "After the buying team checks your cocoa"
               : null,

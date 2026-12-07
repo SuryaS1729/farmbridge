@@ -57,7 +57,7 @@ export async function encryptAccountNumber(
 }
 
 export async function decryptAccountNumber(
-  key: CryptoKey,
+  keyOrKeys: CryptoKey | CryptoKey[],
   farmerId: string,
   stored: string,
 ) {
@@ -65,12 +65,28 @@ export async function decryptAccountNumber(
   if (version !== VERSION || !iv || !ciphertext) {
     throw new Error("Unrecognised encrypted account number format.");
   }
-  const plaintext = await crypto.subtle.decrypt(
-    { name: "AES-GCM", iv: fromBase64(iv), additionalData: encoder.encode(farmerId) },
-    key,
-    fromBase64(ciphertext),
-  );
-  return decoder.decode(plaintext);
+  const keys = Array.isArray(keyOrKeys) ? keyOrKeys : [keyOrKeys];
+  if (keys.length === 0) {
+    throw new BankDetailsKeyError("No decryption keys provided.");
+  }
+  const ivBytes = fromBase64(iv);
+  const cipherBytes = fromBase64(ciphertext);
+  const aad = encoder.encode(farmerId);
+
+  let lastError: unknown;
+  for (const key of keys) {
+    try {
+      const plaintext = await crypto.subtle.decrypt(
+        { name: "AES-GCM", iv: ivBytes, additionalData: aad },
+        key,
+        cipherBytes,
+      );
+      return decoder.decode(plaintext);
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError;
 }
 
 export class BankDetailsKeyError extends Error {}

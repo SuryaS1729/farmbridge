@@ -9,8 +9,13 @@ type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
 /** Paise (hundredths of a rupee) from a decimal string with up to two decimals. */
 export function toPaise(value: string | null | undefined): bigint {
   if (!value) return 0n;
-  const [whole, fraction = ""] = value.split(".");
-  return BigInt(whole) * 100n + BigInt(fraction.slice(0, 2).padEnd(2, "0"));
+  const trimmed = value.trim();
+  if (!trimmed) return 0n;
+  const negative = trimmed.startsWith("-");
+  const unsigned = negative ? trimmed.slice(1) : trimmed;
+  const [whole, fraction = ""] = unsigned.split(".");
+  const paise = BigInt(whole || "0") * 100n + BigInt(fraction.slice(0, 2).padEnd(2, "0"));
+  return negative ? -paise : paise;
 }
 
 /** Paise back to a rupee string with two decimals, e.g. 12345n → "123.45". */

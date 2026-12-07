@@ -10,7 +10,7 @@ import {
   publishDailyPriceSchema,
   quintalPriceToKilogramPrice,
 } from "../validation/quotes";
-import { commodities, dailyPrices, offers, priceRevisions } from "../db/schema";
+import { commodities, dailyPrices, offerEvents, offers, priceRevisions } from "../db/schema";
 import {
   decimalString,
   errorResponse,
@@ -218,6 +218,16 @@ routes.post("/api/admin/prices/today", async (c) => {
               publishedAt: now,
               publishedBy: actor.id,
             })
+            .onConflictDoUpdate({
+              target: [dailyPrices.commodityId, dailyPrices.businessDate],
+              set: {
+                basePricePerKg,
+                status: "published",
+                publishedAt: now,
+                publishedBy: actor.id,
+                updatedAt: now,
+              },
+            })
             .returning();
 
       const changed =
@@ -237,7 +247,7 @@ routes.post("/api/admin/prices/today", async (c) => {
         oldPrice !== null &&
         decimalToTenThousandths(basePricePerKg) > decimalToTenThousandths(oldPrice)
       ) {
-        await tx
+        const invalidated = await tx
           .update(offers)
           .set({ status: "invalid_needs_revision", updatedAt: now })
           .where(
@@ -246,7 +256,21 @@ routes.post("/api/admin/prices/today", async (c) => {
               eq(offers.status, "pending"),
               lt(offers.offeredPricePerKg, basePricePerKg),
             ),
+          )
+          .returning({ id: offers.id });
+
+        if (invalidated.length > 0) {
+          await tx.insert(offerEvents).values(
+            invalidated.map(({ id }) => ({
+              offerId: id,
+              eventType: "invalidated_by_price_increase",
+              oldValues: { status: "pending", basePricePerKg: oldPrice },
+              newValues: { status: "invalid_needs_revision", basePricePerKg },
+              reason: "Base price increased above the offered price.",
+              actorType: "system",
+            })),
           );
+        }
       }
 
       return { kind: "published" as const, price };

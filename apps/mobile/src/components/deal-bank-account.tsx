@@ -1,23 +1,24 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
 import { useState } from "react";
-import { StyleSheet, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 
 import { BankAccountPicker } from "@/components/address-picker";
 import { FieldError } from "@/components/form-errors";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { ThemedText } from "@/components/themed-text";
 import { Space } from "@/constants/theme";
+import { useTheme } from "@/hooks/use-theme";
 import type { FarmerDeal } from "@/lib/deals";
 import { bankAccountLine, saveDealBankAccount } from "@/lib/farmbridge-api";
 import { actionErrorMessage, bankAccountsQuery, queryKeys } from "@/lib/queries";
 
 /**
- * Which saved account the buying team pays this deal into. The farmer can switch to another
- * saved account until the first payment is recorded; after that it is fixed.
+ * Payout account section (rendered inside the Logistics & Payout card).
+ * Compact inline "Change" action until the first payment is recorded.
  */
 export function DealBankAccount({ deal }: { deal: FarmerDeal }) {
+  const theme = useTheme();
   const queryClient = useQueryClient();
   const [changing, setChanging] = useState(false);
   const [chosenId, setChosenId] = useState<string | null>(null);
@@ -29,10 +30,10 @@ export function DealBankAccount({ deal }: { deal: FarmerDeal }) {
   const account = deal.bankAccount;
   const paidSomething = Number(deal.paidAmount) > 0;
   const editable = deal.dealStatus === "open" && !paidSomething;
+  const needsSelection = !account || account.removed;
 
   const mutation = useMutation({
     mutationFn: (bankDetailId: string) => saveDealBankAccount(deal.dealId, bankDetailId),
-    // The deal's account summary comes with the quotes list, so refetch it.
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.quotes }),
   });
 
@@ -59,32 +60,40 @@ export function DealBankAccount({ deal }: { deal: FarmerDeal }) {
   }
 
   return (
-    <Card style={styles.wrap}>
-      <ThemedText type="label" themeColor="textSecondary">PAID INTO</ThemedText>
+    <View style={styles.wrap}>
+      <View style={styles.header}>
+        <ThemedText type="label" themeColor="textSecondary">PAYOUT ACCOUNT</ThemedText>
+        {editable && !changing && !needsSelection ? (
+          <Pressable
+            accessibilityRole="button"
+            hitSlop={10}
+            disabled={accountsResult.isLoading}
+            onPress={startChanging}
+          >
+            <ThemedText type="smallBold" style={{ color: theme.accent }}>
+              Change
+            </ThemedText>
+          </Pressable>
+        ) : null}
+      </View>
+
       {account ? (
         <View style={styles.summary}>
-          <ThemedText>{bankAccountLine(account)}</ThemedText>
+          <ThemedText type="small">{bankAccountLine(account)}</ThemedText>
           {account.upiId ? (
             <ThemedText type="small" themeColor="textSecondary">UPI {account.upiId}</ThemedText>
           ) : null}
           {account.removed ? (
-            <ThemedText type="small" themeColor="textSecondary">
-              You removed this account from Payment methods.
-              {editable ? " Choose another one so we can pay you." : ""}
+            <ThemedText type="small" style={{ color: theme.danger }}>
+              This account was removed.{editable ? " Choose another one for payout." : ""}
             </ThemedText>
           ) : null}
         </View>
       ) : (
-        <ThemedText themeColor="textSecondary">No bank account chosen yet.</ThemedText>
+        <ThemedText type="small" themeColor="textSecondary">No bank account chosen yet.</ThemedText>
       )}
 
-      {!editable ? (
-        paidSomething && deal.dealStatus === "open" ? (
-          <ThemedText type="small" themeColor="textSecondary">
-            A payment has already gone to this account, so the rest is paid here too.
-          </ThemedText>
-        ) : null
-      ) : changing ? (
+      {!editable ? null : changing ? (
         <>
           {accounts.length > 0 ? (
             <BankAccountPicker
@@ -100,7 +109,7 @@ export function DealBankAccount({ deal }: { deal: FarmerDeal }) {
             <ThemedText type="small" themeColor="textSecondary">No saved bank accounts yet.</ThemedText>
           )}
           <Button
-            label="Add a new account in Payment methods"
+            label="Add a new account"
             variant="outline"
             disabled={mutation.isPending}
             onPress={() => router.push("/payment-methods")}
@@ -115,34 +124,35 @@ export function DealBankAccount({ deal }: { deal: FarmerDeal }) {
               onPress={() => setChanging(false)}
             />
             <Button
-              label="Use this account"
+              label="Use account"
               style={styles.flex}
               loading={mutation.isPending}
               onPress={() => void submit()}
             />
           </View>
         </>
-      ) : (
+      ) : needsSelection ? (
         <Button
-          label={account && !account.removed ? "Change bank account" : "Choose bank account"}
-          variant={account && !account.removed ? "outline" : "accent"}
-          // Wait for the saved accounts, so the current one can be pre-selected.
+          label="Choose bank account"
+          variant="accent"
           loading={accountsResult.isLoading}
           onPress={startChanging}
         />
-      )}
+      ) : null}
+
       {saved ? (
-        <ThemedText type="small" themeColor="textSecondary">
-          Bank account updated. The buying team will pay you there.
+        <ThemedText type="small" style={{ color: theme.accent }}>
+          Payout account updated.
         </ThemedText>
       ) : null}
-    </Card>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  wrap: { gap: Space.three },
+  wrap: { gap: Space.two },
+  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: Space.two },
   summary: { gap: Space.half },
-  actions: { flexDirection: "row", gap: Space.three },
+  actions: { flexDirection: "row", gap: Space.three, marginTop: Space.one },
   flex: { flex: 1 },
 });

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { StyleSheet, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 
 import {
   AddressFields,
@@ -14,19 +14,20 @@ import { FieldError } from "@/components/form-errors";
 import { Button } from "@/components/ui/button";
 import { ThemedText } from "@/components/themed-text";
 import { Space } from "@/constants/theme";
+import { useTheme } from "@/hooks/use-theme";
 import type { FarmerDeal } from "@/lib/deals";
-import { createAddress, savePickupLocation, type AddressInput } from "@/lib/farmbridge-api";
+import { createAddress, formatDateForIndia, savePickupLocation, type AddressInput } from "@/lib/farmbridge-api";
 import { posthog, posthogLogger } from "@/lib/posthog";
 import { actionErrorMessage, addressesQuery, queryKeys, quotesQuery } from "@/lib/queries";
 
-/** Where the driver goes. The farmer can choose or change it until the cocoa is collected. */
+/** Where the driver goes. Compact inline edit until the cocoa is collected. */
 export function DealPickupAddress({ deal }: { deal: FarmerDeal }) {
+  const theme = useTheme();
   const queryClient = useQueryClient();
   const [changing, setChanging] = useState(false);
   const [chosenAddressId, setChosenAddressId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
-  // Filled in when the farmer picks "Use a new address".
   const [newAddress, setNewAddress] = useState<AddressInput>(emptyAddress);
   const [newAddressErrors, setNewAddressErrors] = useState<AddressFieldErrors>({});
 
@@ -36,9 +37,7 @@ export function DealPickupAddress({ deal }: { deal: FarmerDeal }) {
 
   const pickupMutation = useMutation({
     mutationFn: (pickupLocation: string) => savePickupLocation(deal.dealId, pickupLocation),
-    // The API returns the saved location, so update the cached quote directly; no refetch needed.
     onSuccess: (result) => {
-      // quotesQuery.queryKey carries the data type, so `current` is typed.
       queryClient.setQueryData(quotesQuery.queryKey, (current) =>
         current && {
           ...current,
@@ -49,7 +48,6 @@ export function DealPickupAddress({ deal }: { deal: FarmerDeal }) {
       );
     },
   });
-  // A typed-in address is saved to the farmer's list first, like on the quote form.
   const addressMutation = useMutation({
     mutationFn: createAddress,
     onSuccess: ({ address }) => {
@@ -69,7 +67,6 @@ export function DealPickupAddress({ deal }: { deal: FarmerDeal }) {
     const current = addresses.find((a) => a.address === deal.pickupLocation)
       ?? addresses.find((a) => a.isDefault)
       ?? addresses[0];
-    // With no saved addresses, go straight to typing a new one.
     setChosenAddressId(current?.id ?? NEW_ADDRESS);
     setChanging(true);
   }
@@ -92,7 +89,6 @@ export function DealPickupAddress({ deal }: { deal: FarmerDeal }) {
       let pickupLocation: string;
       if (usingNewAddress) {
         const { address } = await addressMutation.mutateAsync(trimAddress(newAddress));
-        // Now saved: select it, so a retry after a failed deal update doesn't save it twice.
         setChosenAddressId(address.id);
         pickupLocation = address.address;
       } else {
@@ -111,9 +107,30 @@ export function DealPickupAddress({ deal }: { deal: FarmerDeal }) {
 
   return (
     <View style={styles.wrap}>
-      <ThemedText type="label" themeColor="textSecondary">PICKUP ADDRESS</ThemedText>
-      <ThemedText themeColor={deal.pickupLocation ? "text" : "textSecondary"}>
-        {deal.pickupLocation ?? "No pickup address yet."}
+      <View style={styles.header}>
+        <ThemedText type="label" themeColor="textSecondary">PICKUP</ThemedText>
+        {editable && !changing && deal.pickupLocation ? (
+          <Pressable
+            accessibilityRole="button"
+            hitSlop={10}
+            disabled={addressResult.isLoading}
+            onPress={startChanging}
+          >
+            <ThemedText type="smallBold" style={{ color: theme.accent }}>
+              Change
+            </ThemedText>
+          </Pressable>
+        ) : null}
+      </View>
+
+      {deal.pickupScheduledOn && !deal.collectedOn ? (
+        <ThemedText type="smallBold">
+          Scheduled for {formatDateForIndia(deal.pickupScheduledOn)}
+        </ThemedText>
+      ) : null}
+
+      <ThemedText type="small" themeColor={deal.pickupLocation ? "text" : "textSecondary"}>
+        {deal.pickupLocation ?? "Add a pickup address so we can schedule the driver."}
       </ThemedText>
 
       {!editable ? null : changing ? (
@@ -148,21 +165,21 @@ export function DealPickupAddress({ deal }: { deal: FarmerDeal }) {
               disabled={saving}
               onPress={() => setChanging(false)}
             />
-            <Button label="Use this address" style={styles.flex} loading={saving} onPress={() => void submit()} />
+            <Button label="Save address" style={styles.flex} loading={saving} onPress={() => void submit()} />
           </View>
         </>
-      ) : (
+      ) : !deal.pickupLocation ? (
         <Button
-          label={deal.pickupLocation ? "Change pickup address" : "Choose pickup address"}
-          variant={deal.pickupLocation ? "outline" : "accent"}
-          // Wait for the saved addresses, or the farmer would be asked to type one they already have.
+          label="Add pickup address"
+          variant="accent"
           loading={addressResult.isLoading}
           onPress={startChanging}
         />
-      )}
+      ) : null}
+
       {saved ? (
-        <ThemedText type="small" themeColor="textSecondary">
-          Pickup address updated. The buying team will send the driver there.
+        <ThemedText type="small" style={{ color: theme.accent }}>
+          Pickup address updated.
         </ThemedText>
       ) : null}
     </View>
@@ -170,7 +187,8 @@ export function DealPickupAddress({ deal }: { deal: FarmerDeal }) {
 }
 
 const styles = StyleSheet.create({
-  wrap: { gap: Space.three },
-  actions: { flexDirection: "row", gap: Space.three },
+  wrap: { gap: Space.two },
+  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: Space.two },
+  actions: { flexDirection: "row", gap: Space.three, marginTop: Space.one },
   flex: { flex: 1 },
 });

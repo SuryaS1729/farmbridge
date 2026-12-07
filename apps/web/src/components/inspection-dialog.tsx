@@ -17,7 +17,7 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { apiRequest, getErrorMessage } from '@/lib/api'
 import type { AdminDeal } from '@/lib/deals'
-import { formatPrice, formatRupees, payableFor, weightToKg } from '@/lib/format'
+import { convertWeightInput, formatPrice, formatRupees, payableFor, weightToKg } from '@/lib/format'
 import { invalidateQueries, queryKeys } from '@/lib/queries'
 import { toastSuccess } from '@/lib/toast'
 
@@ -100,7 +100,10 @@ function InspectionForm({ deal, onDone }: { deal: AdminDeal; onDone: () => void 
               size="sm"
               variant={unit === item ? 'default' : 'outline'}
               aria-pressed={unit === item}
-              onClick={() => setUnit(item)}
+              onClick={() => {
+                setQuantity((current) => convertWeightInput(current, unit, item))
+                setUnit(item)
+              }}
             >
               {item === 'quintal' ? 'Quintals' : 'Kg'}
             </Button>

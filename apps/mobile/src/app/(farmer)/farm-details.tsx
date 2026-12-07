@@ -50,6 +50,7 @@ export default function EditFarmDetailsScreen() {
         <View style={styles.topline}>
           <Pressable
             accessibilityRole="button"
+            hitSlop={10}
             onPress={() => router.back()}
             style={styles.backButton}
           >
@@ -69,7 +70,7 @@ export default function EditFarmDetailsScreen() {
 
         {loading ? (
           <ActivityIndicator />
-        ) : error ? (
+        ) : error && !profileResult.data ? (
           <View style={styles.intro}>
             <ThemedText themeColor="textSecondary">{error}</ThemedText>
             <Button label="Try again" variant="outline" onPress={() => void profileResult.refetch()} />

@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
+import { secureHeaders } from "hono/secure-headers";
 import { createDb } from "./db/client";
 import { createAuth } from "./auth";
 import { registerAuthDocs } from "./openapi/auth-docs";
@@ -12,17 +13,50 @@ import farmerRoutes from "./routes/farmer";
 import offerRoutes from "./routes/offers";
 import priceRoutes from "./routes/prices";
 
+const DEFAULT_ALLOWED_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"];
+
+function getAllowedOrigins(env: CloudflareBindings): string[] {
+  const configured = (env as unknown as { ALLOWED_ORIGINS?: string }).ALLOWED_ORIGINS;
+  if (!configured) return DEFAULT_ALLOWED_ORIGINS;
+  const parsed = configured
+    .split(",")
+    .map((o) => o.trim())
+    .filter(Boolean);
+  return parsed.length > 0 ? parsed : DEFAULT_ALLOWED_ORIGINS;
+}
+
 const app = new OpenAPIHono<{ Bindings: CloudflareBindings }>();
+
+app.use("*", secureHeaders());
 
 app.use(
   "/api/*",
   cors({
-    origin: ["http://localhost:5173", "http://127.0.0.1:5173"],
-    allowMethods: ["GET", "POST", "OPTIONS"],
+    origin: (origin, c) => {
+      const allowed = getAllowedOrigins(c.env);
+      return allowed.includes(origin) ? origin : "";
+    },
+    allowMethods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     allowHeaders: ["Content-Type", "Authorization"],
     credentials: true,
   }),
 );
+
+// Reject cross-origin browser mutations on cookie-authenticated routes.
+// Non-browser clients (e.g., Expo mobile) omit the Origin header and pass through.
+app.use("/api/*", async (c, next) => {
+  const method = c.req.method;
+  if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS" && !c.req.path.startsWith("/api/auth/")) {
+    const origin = c.req.header("origin");
+    if (origin) {
+      const allowed = getAllowedOrigins(c.env);
+      if (!allowed.includes(origin)) {
+        return c.json({ error: "Cross-origin request blocked." }, 403);
+      }
+    }
+  }
+  await next();
+});
 
 // OpenAPI routes parse JSON bodies before the handler runs. Send a body that
 // isn't JSON back in the same { error } shape as every other API error.
@@ -35,7 +69,7 @@ app.onError((error, c) => {
   }
 
   console.error(error);
-  return c.text("Internal Server Error", 500);
+  return c.json({ error: "Internal Server Error" }, 500);
 });
 
 app.route("/", priceRoutes);
@@ -44,7 +78,8 @@ app.route("/", adminRoutes);
 app.route("/", farmerRoutes);
 app.route("/", bankDetailRoutes);
 
-app.get("/", (c) => c.text("Hello Sahithi!"));
+app.get("/", (c) => c.json({ service: "farmbridge-api", ok: true }));
+app.get("/health", (c) => c.json({ ok: true }));
 
 registerAuthDocs(app);
 
@@ -67,6 +102,7 @@ app.all("/api/auth/*", async (c) => {
     const auth = createAuth(db, {
       secret: c.env.BETTER_AUTH_SECRET,
       baseURL: c.env.BETTER_AUTH_URL,
+      trustedOrigins: getAllowedOrigins(c.env),
     });
 
     return await auth.handler(c.req.raw);

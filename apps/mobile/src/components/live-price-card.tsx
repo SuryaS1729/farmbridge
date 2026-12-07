@@ -1,6 +1,6 @@
 import type { UseQueryResult } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, StyleSheet, View } from "react-native";
+import { ActivityIndicator, AppState, StyleSheet, View } from "react-native";
 import Animated, {
   Easing,
   ReduceMotion,
@@ -42,12 +42,23 @@ const BADGE_LABEL: Record<BadgeState, string> = {
   offline: "OFFLINE",
 };
 
-/** Re-renders on an interval so the live / offline state keeps up with the clock. */
+/** Re-renders on an interval while the app is active so the live / offline state keeps up with the clock. */
 function useNow(intervalMs: number) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), intervalMs);
-    return () => clearInterval(timer);
+    let active = AppState.currentState === "active";
+    const tick = () => {
+      if (active) setNow(Date.now());
+    };
+    const timer = setInterval(tick, intervalMs);
+    const subscription = AppState.addEventListener("change", (status) => {
+      active = status === "active";
+      if (active) setNow(Date.now());
+    });
+    return () => {
+      clearInterval(timer);
+      subscription.remove();
+    };
   }, [intervalMs]);
   return now;
 }
@@ -231,15 +242,14 @@ export function LivePriceCard({ query, unit, onUnitChange, children }: Props) {
             />
           </View>
         </View>
-      ) : null}
-
-      {!isPending && !price ? (
-        <ThemedText themeColor="textSecondary">
-          {isError && !data
-            ? "Could not load today's cocoa price."
-            : "Today's price isn't out yet. It will show here as soon as the buying team publishes it."}
+      ) : isError && !data ? (
+        <ThemedText themeColor="textSecondary">Could not load today&apos;s price.</ThemedText>
+      ) : (
+        // The WAITING badge already says the rest; the card updates on its own when it's out.
+        <ThemedText type="figure" themeColor="textSecondary">
+          Not out yet
         </ThemedText>
-      ) : null}
+      )}
 
       {isError ? (
         <Button

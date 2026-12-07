@@ -62,10 +62,70 @@ export function formatTimeForIndia(value: number) {
 
 /** Rupees with Indian digit grouping; paise only when there are any, e.g. ₹1,27,750 or ₹30,314.87. */
 export function formatRupees(value: string) {
-  const [whole, fraction = ''] = value.split('.')
+  const trimmed = value.trim()
+  const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(trimmed)
+  if (!match) return `₹${value}`
+  const [, sign, whole, fraction = ''] = match
   const grouped = new Intl.NumberFormat('en-IN').format(BigInt(whole))
   const paise = fraction.padEnd(2, '0').slice(0, 2)
-  return `₹${grouped}${paise === '00' ? '' : `.${paise}`}`
+  const isZero = BigInt(whole) === 0n && paise === '00'
+  return `${sign && !isZero ? '-' : ''}₹${grouped}${paise === '00' ? '' : `.${paise}`}`
+}
+
+/**
+ * Converts a typed weight between quintals (up to 2 decimals) and kg (up to 3 decimals)
+ * using exact integer math so toggling units never causes a 100× entry mistake.
+ */
+export function convertWeightInput(value: string, from: 'quintal' | 'kg', to: 'quintal' | 'kg'): string {
+  if (from === to) return value
+  const trimmed = value.trim()
+  if (!trimmed) return ''
+  const kg = weightToKg(trimmed, from)
+  if (!kg) return value
+  if (to === 'kg') {
+    return formatPrice(kg)
+  }
+  const [wholeKg, fracKg = ''] = kg.split('.')
+  const milliKg = BigInt(wholeKg) * 1000n + BigInt(fracKg.padEnd(3, '0'))
+  // 1 quintal = 100 kg = 100_000 milliKg; round half-up to 2 decimal places (1_000 milliKg = 0.01 quintal).
+  const hundredths = (milliKg + 500n) / 1000n
+  const qWhole = hundredths / 100n
+  const qFrac = (hundredths % 100n).toString().padStart(2, '0').replace(/0+$/, '')
+  return qFrac ? `${qWhole}.${qFrac}` : qWhole.toString()
+}
+
+/** Escapes a single CSV cell, neutralizing spreadsheet formula prefixes as well. */
+export function escapeCsvCell(value: string | number | null | undefined): string {
+  if (value === null || value === undefined) return ''
+  let str = String(value)
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`
+  }
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`
+  }
+  return str
+}
+
+/** Builds a UTF-8 CSV string (with BOM for Excel compatibility) and triggers a browser download. */
+export function downloadCsv(
+  filename: string,
+  headers: string[],
+  rows: Array<Array<string | number | null | undefined>>,
+) {
+  const lines = [
+    headers.map(escapeCsvCell).join(','),
+    ...rows.map((row) => row.map(escapeCsvCell).join(',')),
+  ]
+  const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  URL.revokeObjectURL(url)
 }
 
 /**

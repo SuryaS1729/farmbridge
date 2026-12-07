@@ -1,9 +1,10 @@
-import { BankIcon, DotsThreeIcon, PhoneIcon } from '@phosphor-icons/react'
+import { BankIcon, DotsThreeIcon, DownloadSimpleIcon, PhoneIcon } from '@phosphor-icons/react'
 import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
 import { useNavigate, useSearch } from '@tanstack/react-router'
 import { useState } from 'react'
 
 import { DatePicker } from '@/components/date-picker'
+import { DealEventsDialog } from '@/components/deal-events-dialog'
 import { DealPaymentDialog } from '@/components/deal-payment-dialog'
 import { FarmerCell, farmerLabel } from '@/components/farmer-cell'
 import { InspectionDialog } from '@/components/inspection-dialog'
@@ -37,6 +38,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { Textarea } from '@/components/ui/textarea'
 import { apiRequest, getErrorMessage } from '@/lib/api'
 import {
   dealListQueryOptions,
@@ -47,7 +49,14 @@ import {
   type DealTab,
   type WorkStage,
 } from '@/lib/deals'
-import { formatDateForIndia, formatRupees, formatSubmittedAt, indianDateToIso } from '@/lib/format'
+import {
+  convertWeightInput,
+  downloadCsv,
+  formatDateForIndia,
+  formatRupees,
+  formatSubmittedAt,
+  indianDateToIso,
+} from '@/lib/format'
 import { invalidateQueries, queryKeys } from '@/lib/queries'
 import { toastSuccess } from '@/lib/toast'
 
@@ -64,6 +73,7 @@ const stageLabels: Record<WorkStage | 'all', string> = {
   to_inspect: 'To inspect',
   awaiting_payment: 'To pay',
   completed: 'Completed',
+  cancelled: 'Cancelled',
   closed: 'Closed',
   all: 'All',
 }
@@ -104,6 +114,7 @@ const emptyMessages: Record<DealTab, string> = {
   to_inspect: 'No collections are waiting for inspection.',
   awaiting_payment: 'No farmers are waiting to be paid.',
   completed: 'No deals have been fully paid yet.',
+  cancelled: 'No deals have been cancelled.',
   all: 'No deals have been created yet.',
 }
 
@@ -138,22 +149,45 @@ type DealActionsProps = {
   onCollect: (deal: AdminDeal) => void
   onInspect: (deal: AdminDeal) => void
   onPay: (deal: AdminDeal) => void
+  onCancel: (deal: AdminDeal) => void
+  onViewHistory: (deal: AdminDeal) => void
 }
 
 /** One main button for the deal's next step; the less common action sits in the menu. */
-function DealActions({ deal, onSchedule, onCollect, onInspect, onPay }: DealActionsProps) {
+function DealActions({ deal, onSchedule, onCollect, onInspect, onPay, onCancel, onViewHistory }: DealActionsProps) {
+  const paid = deal.paymentStatus === 'part_paid' || deal.paymentStatus === 'paid'
+  const canCancel = deal.status === 'open' && !paid
+
   if (deal.stage === 'needs_location') {
     // A link, not a button: the farmer adds the location in the app, so the next step is to ask them.
-    return deal.farmerPhoneNumber ? (
-      <a href={`tel:${deal.farmerPhoneNumber}`} className={buttonVariants({ size: 'sm', variant: 'outline' })}>
-        <PhoneIcon aria-hidden />
-        Call farmer
-      </a>
-    ) : null
+    return (
+      <div className="flex items-center justify-end gap-1">
+        {deal.farmerPhoneNumber ? (
+          <a href={`tel:${deal.farmerPhoneNumber}`} className={buttonVariants({ size: 'sm', variant: 'outline' })}>
+            <PhoneIcon aria-hidden />
+            Call farmer
+          </a>
+        ) : null}
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={<Button variant="ghost" size="icon-sm" aria-label={`More actions for ${farmerLabel(deal)}`} />}
+          >
+            <DotsThreeIcon weight="bold" aria-hidden />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-auto">
+            <DropdownMenuItem onClick={() => onViewHistory(deal)}>View activity</DropdownMenuItem>
+            {canCancel ? (
+              <DropdownMenuItem variant="destructive" onClick={() => onCancel(deal)}>
+                Cancel deal
+              </DropdownMenuItem>
+            ) : null}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    )
   }
   const stage = workStage(deal)
   if (stage === 'to_inspect' || stage === 'awaiting_payment' || stage === 'completed') {
-    const paid = deal.paymentStatus === 'part_paid' || deal.paymentStatus === 'paid'
     return (
       <div className="flex items-center justify-end gap-1">
         {stage === 'to_inspect' ? (
@@ -166,29 +200,39 @@ function DealActions({ deal, onSchedule, onCollect, onInspect, onPay }: DealActi
         ) : (
           <Button size="sm" variant="outline" onClick={() => onPay(deal)}>Payments</Button>
         )}
-        {stage !== 'completed' ? (
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={<Button variant="ghost" size="icon-sm" aria-label={`More actions for ${farmerLabel(deal)}`} />}
-            >
-              <DotsThreeIcon weight="bold" aria-hidden />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-auto">
-              {stage === 'to_inspect' ? (
-                <DropdownMenuItem onClick={() => onCollect(deal)}>Edit collection</DropdownMenuItem>
-              ) : (
-                // The amount owed can't change once money has gone out against it.
-                <DropdownMenuItem disabled={paid} onClick={() => onInspect(deal)}>
-                  {paid ? 'Edit inspection (void payments first)' : 'Edit inspection'}
-                </DropdownMenuItem>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        ) : null}
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={<Button variant="ghost" size="icon-sm" aria-label={`More actions for ${farmerLabel(deal)}`} />}
+          >
+            <DotsThreeIcon weight="bold" aria-hidden />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-auto">
+            {stage === 'to_inspect' ? (
+              <DropdownMenuItem onClick={() => onCollect(deal)}>Edit collection</DropdownMenuItem>
+            ) : stage === 'awaiting_payment' ? (
+              // The amount owed can't change once money has gone out against it.
+              <DropdownMenuItem disabled={paid} onClick={() => onInspect(deal)}>
+                {paid ? 'Edit inspection (void payments first)' : 'Edit inspection'}
+              </DropdownMenuItem>
+            ) : null}
+            <DropdownMenuItem onClick={() => onViewHistory(deal)}>View activity</DropdownMenuItem>
+            {canCancel ? (
+              <DropdownMenuItem variant="destructive" onClick={() => onCancel(deal)}>
+                Cancel deal
+              </DropdownMenuItem>
+            ) : null}
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
     )
   }
-  if (deal.stage === 'closed') return null
+  if (deal.stage === 'closed' || stage === 'cancelled') {
+    return (
+      <Button size="sm" variant="ghost" onClick={() => onViewHistory(deal)}>
+        Activity
+      </Button>
+    )
+  }
 
   const scheduled = deal.stage === 'awaiting_collection'
   return (
@@ -206,6 +250,12 @@ function DealActions({ deal, onSchedule, onCollect, onInspect, onPay }: DealActi
           <DropdownMenuItem onClick={() => (scheduled ? onSchedule(deal) : onCollect(deal))}>
             {scheduled ? 'Reschedule pickup' : 'Record collection without scheduling'}
           </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => onViewHistory(deal)}>View activity</DropdownMenuItem>
+          {canCancel ? (
+            <DropdownMenuItem variant="destructive" onClick={() => onCancel(deal)}>
+              Cancel deal
+            </DropdownMenuItem>
+          ) : null}
         </DropdownMenuContent>
       </DropdownMenu>
     </div>
@@ -224,6 +274,9 @@ export function DealsPage() {
   const [dealError, setDealError] = useState<string | null>(null)
   const [inspectDeal, setInspectDeal] = useState<AdminDeal | null>(null)
   const [payDeal, setPayDeal] = useState<AdminDeal | null>(null)
+  const [cancelDeal, setCancelDeal] = useState<AdminDeal | null>(null)
+  const [cancelReason, setCancelReason] = useState('')
+  const [historyDeal, setHistoryDeal] = useState<AdminDeal | null>(null)
 
   const dealsQuery = useQuery({
     ...dealListQueryOptions(search),
@@ -256,6 +309,80 @@ export function DealsPage() {
       apiRequest(`/api/admin/deals/${dealId}/collection`, { method: 'POST', body }),
     onSuccess: () => invalidateQueries(queryKeys.deals, queryKeys.farmers),
   })
+
+  const cancelMutation = useMutation({
+    mutationFn: ({ dealId, reason }: { dealId: string; reason: string }) =>
+      apiRequest(`/api/admin/deals/${dealId}/cancel`, { method: 'POST', body: { reason } }),
+    onSuccess: () => invalidateQueries(queryKeys.deals, queryKeys.farmers),
+  })
+
+  function openCancelDialog(deal: AdminDeal) {
+    setCancelReason('')
+    setDealError(null)
+    setCancelDeal(deal)
+  }
+
+  async function submitCancelDeal(deal: AdminDeal) {
+    const reason = cancelReason.trim()
+    if (!reason) {
+      setDealError('Enter a reason for cancelling this deal.')
+      return
+    }
+    setDealError(null)
+    try {
+      await cancelMutation.mutateAsync({ dealId: deal.id, reason })
+      setCancelDeal(null)
+      toastSuccess(`Deal with ${farmerLabel(deal)} cancelled.`)
+    } catch (requestError) {
+      setDealError(getErrorMessage(requestError))
+    }
+  }
+
+  function exportDealsCsv() {
+    if (!deals.length) return
+    downloadCsv(
+      `farmbridge-deals-${tab}-${list?.businessDate ?? 'export'}.csv`,
+      [
+        'Deal ID',
+        'Stage',
+        'Farmer',
+        'Phone',
+        'Village',
+        'Mandal',
+        'Price (INR/kg)',
+        'Quoted (quintals)',
+        'Pickup Date',
+        'Collected Date',
+        'Collected (quintals)',
+        'Accepted (quintals)',
+        'Payable (INR)',
+        'Paid (INR)',
+        'Outstanding (INR)',
+        'Payment Status',
+        'Bank Account',
+      ],
+      deals.map((deal) => [
+        deal.id,
+        stageLabels[workStage(deal)],
+        farmerLabel(deal),
+        deal.farmerPhoneNumber ?? '',
+        deal.farmerVillage ?? '',
+        deal.farmerMandal ?? '',
+        deal.offeredPricePerKg,
+        deal.quantityQuintals,
+        deal.pickupScheduledOn ? formatDateForIndia(deal.pickupScheduledOn) : '',
+        deal.collectedOn ? formatDateForIndia(deal.collectedOn) : '',
+        deal.collectedWeightQuintals ?? '',
+        deal.acceptedWeightQuintals ?? '',
+        deal.payableAmount ?? '',
+        deal.paidAmount,
+        deal.outstandingAmount ?? '',
+        deal.paymentStatus,
+        deal.bankAccountLast4 ? `${deal.bankAccountLabel ?? ''} (••••${deal.bankAccountLast4})` : '',
+      ]),
+    )
+    toastSuccess(`Exported ${deals.length} deals to CSV.`)
+  }
 
   // Validation messages and API errors share one message slot per area, so the
   // handlers below use mutateAsync and route failures into that slot.
@@ -330,12 +457,18 @@ export function DealsPage() {
           <h1 className="font-heading text-2xl">Deals</h1>
           <p className="text-sm text-muted-foreground">Schedule pickups, record collections and inspections, and pay farmers.</p>
         </div>
-        <RefreshStatus
-          label="Refresh deals"
-          updatedAt={dealsQuery.dataUpdatedAt}
-          refreshing={dealsQuery.isFetching}
-          onRefresh={() => void dealsQuery.refetch()}
-        />
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" size="sm" disabled={deals.length === 0} onClick={exportDealsCsv}>
+            <DownloadSimpleIcon data-icon="inline-start" aria-hidden />
+            Export CSV
+          </Button>
+          <RefreshStatus
+            label="Refresh deals"
+            updatedAt={dealsQuery.dataUpdatedAt}
+            refreshing={dealsQuery.isFetching}
+            onRefresh={() => void dealsQuery.refetch()}
+          />
+        </div>
       </div>
 
       <Card>
@@ -348,7 +481,13 @@ export function DealsPage() {
                   size="sm"
                   variant={tab === item ? 'secondary' : 'ghost'}
                   aria-pressed={tab === item}
-                  onClick={() => updateSearch({ stage: item === 'awaiting_collection' ? undefined : item })}
+                  onClick={() =>
+                    updateSearch({
+                      stage: item === 'awaiting_collection' ? undefined : item,
+                      due: undefined,
+                      offset: undefined,
+                    })
+                  }
                 >
                   {stageLabels[item]}
                   {list ? <span className="text-muted-foreground tabular-nums">{list.counts[item]}</span> : null}
@@ -358,9 +497,23 @@ export function DealsPage() {
             <SearchBox
               label="Search deals by farmer"
               value={search.q ?? ''}
-              onSearch={(q) => updateSearch({ q: q || undefined })}
+              onSearch={(q) => updateSearch({ q: q || undefined, offset: undefined })}
             />
           </div>
+          {search.due ? (
+            <div className="flex items-center gap-2 text-xs text-muted-foreground">
+              <Badge variant={search.due === 'overdue' ? 'destructive' : 'secondary'}>
+                {search.due === 'overdue' ? 'Overdue pickups only' : 'Pickups scheduled for today only'}
+              </Badge>
+              <Button
+                size="xs"
+                variant="ghost"
+                onClick={() => updateSearch({ due: undefined, offset: undefined })}
+              >
+                Show all awaiting collection
+              </Button>
+            </div>
+          ) : null}
 
           {dealsQuery.isPending ? (
             <div className="flex min-h-32 items-center justify-center border border-dashed text-sm text-muted-foreground">
@@ -472,16 +625,41 @@ export function DealsPage() {
                           onCollect={openCollectionEditor}
                           onInspect={setInspectDeal}
                           onPay={setPayDeal}
+                          onCancel={openCancelDialog}
+                          onViewHistory={setHistoryDeal}
                         />
                       </TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
               </Table>
-              <p className="text-sm text-muted-foreground tabular-nums">
-                Showing {deals.length} of {list.total}
-                {list.total > deals.length ? '. Search to find the rest.' : ''}
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-sm text-muted-foreground tabular-nums">
+                  Showing {list.offset + 1}–{list.offset + deals.length} of {list.total}
+                </p>
+                {list.offset > 0 || list.hasMore ? (
+                  <div className="flex items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={list.offset === 0}
+                      onClick={() =>
+                        updateSearch({ offset: Math.max(0, list.offset - list.limit) || undefined })
+                      }
+                    >
+                      Previous
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={!list.hasMore}
+                      onClick={() => updateSearch({ offset: list.offset + list.limit })}
+                    >
+                      Next
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
             </>
           )}
         </CardContent>
@@ -587,7 +765,13 @@ export function DealsPage() {
                         size="sm"
                         variant={collectionForm.quantityUnit === unit ? 'default' : 'outline'}
                         aria-pressed={collectionForm.quantityUnit === unit}
-                        onClick={() => setCollectionForm((current) => ({ ...current, quantityUnit: unit }))}
+                        onClick={() =>
+                          setCollectionForm((current) => ({
+                            ...current,
+                            quantity: convertWeightInput(current.quantity, current.quantityUnit, unit),
+                            quantityUnit: unit,
+                          }))
+                        }
                       >
                         {unit === 'quintal' ? 'Quintals' : 'Kg'}
                       </Button>
@@ -613,6 +797,51 @@ export function DealsPage() {
           })()}
         </DialogContent>
       </Dialog>
+      <Dialog
+        open={cancelDeal !== null}
+        onOpenChange={(open) => {
+          if (!open && !cancelMutation.isPending) setCancelDeal(null)
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          {cancelDeal ? (
+            <form
+              className="grid gap-4"
+              onSubmit={(event) => {
+                event.preventDefault()
+                void submitCancelDeal(cancelDeal)
+              }}
+            >
+              <DialogHeader>
+                <DialogTitle>Cancel deal</DialogTitle>
+                <DialogDescription>
+                  Cancel the open deal with {farmerLabel(cancelDeal)} ({cancelDeal.quantityQuintals} quintals at ₹
+                  {cancelDeal.offeredPricePerKg}/kg). This cannot be undone.
+                </DialogDescription>
+              </DialogHeader>
+              <div className="grid gap-2">
+                <Label htmlFor="cancel-deal-reason">Reason</Label>
+                <Textarea
+                  id="cancel-deal-reason"
+                  maxLength={500}
+                  placeholder="e.g. Farmer withdrew lot or quality rejected in full"
+                  value={cancelReason}
+                  onChange={(event) => setCancelReason(event.target.value)}
+                  required
+                />
+              </div>
+              {dealError ? <p className="text-sm text-destructive" role="alert">{dealError}</p> : null}
+              <DialogFooter>
+                <DialogClose render={<Button type="button" variant="outline" />}>Keep deal</DialogClose>
+                <Button type="submit" variant="destructive" disabled={cancelMutation.isPending}>
+                  {cancelMutation.isPending ? 'Cancelling…' : 'Cancel deal'}
+                </Button>
+              </DialogFooter>
+            </form>
+          ) : null}
+        </DialogContent>
+      </Dialog>
+      <DealEventsDialog deal={historyDeal} onClose={() => setHistoryDeal(null)} />
       <InspectionDialog deal={inspectDeal} onClose={() => setInspectDeal(null)} />
       <DealPaymentDialog deal={payDeal} today={list?.businessDate ?? ''} onClose={() => setPayDeal(null)} />
     </section>

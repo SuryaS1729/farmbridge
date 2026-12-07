@@ -224,7 +224,8 @@ routes.openapi(listMyOffersRoute, async (c) =>
             inArray(offers.status, ["pending", "invalid_needs_revision"]),
             lte(offers.expiresAt, now),
           ),
-        );
+        )
+        .for("update");
       if (expired.length > 0) {
         const expiredIds = expired.map(({ id }) => id);
         await tx
@@ -306,7 +307,12 @@ routes.openapi(listMyOffersRoute, async (c) =>
       ]);
       const paymentsByDeal = new Map<string, Omit<(typeof paymentRows)[number], "dealId">[]>();
       for (const { dealId, ...payment } of paymentRows) {
-        paymentsByDeal.set(dealId, [...(paymentsByDeal.get(dealId) ?? []), payment]);
+        let list = paymentsByDeal.get(dealId);
+        if (!list) {
+          list = [];
+          paymentsByDeal.set(dealId, list);
+        }
+        list.push(payment);
       }
 
       return c.json({
@@ -741,7 +747,8 @@ routes.openapi(
               inArray(offers.status, ["pending", "invalid_needs_revision"]),
               lte(offers.expiresAt, now),
             ),
-          );
+          )
+          .for("update");
 
         if (expiredOffers.length > 0) {
           const expiredIds = expiredOffers.map(({ id }) => id);

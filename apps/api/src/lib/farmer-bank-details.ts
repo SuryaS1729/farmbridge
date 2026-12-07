@@ -1,7 +1,7 @@
 import { and, count, desc, eq, inArray, isNull } from "drizzle-orm";
 
 import type { createDb } from "../db/client";
-import { deals, farmerBankDetailEvents, farmerBankDetails, offers } from "../db/schema";
+import { deals, farmerBankDetailEvents, farmerBankDetails, farmerProfile, offers } from "../db/schema";
 import type { ApiContext } from "./with-verified-actor";
 import { BankDetailsKeyError, encryptAccountNumber, importBankDetailsKey } from "./bank-details-crypto";
 import { MAX_BANK_ACCOUNTS_PER_FARMER, type SaveBankDetailsInput } from "../validation/bank-details";
@@ -51,6 +51,13 @@ export async function createFarmerBankAccount(
   actorId: string,
   input: SaveBankDetailsInput & { isDefault?: boolean },
 ) {
+  // Serialize bank-account creation per farmer to prevent max-limit bypass and default-flag races.
+  await tx
+    .select({ id: farmerProfile.id })
+    .from(farmerProfile)
+    .where(eq(farmerProfile.id, farmerId))
+    .for("update");
+
   const [{ total }] = await tx
     .select({ total: count() })
     .from(farmerBankDetails)
@@ -133,6 +140,7 @@ export async function findActiveBankAccount(tx: Transaction, farmerId: string, b
         activeBankAccount,
       ),
     )
+    .for("key share")
     .limit(1);
   return account;
 }

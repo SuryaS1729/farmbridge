@@ -26,6 +26,8 @@ export type OfferSort = 'submitted' | 'price' | 'quantity' | 'ready'
 type OfferQueue = {
   status: OfferStatusFilter
   limit: number
+  offset: number
+  hasMore: boolean
   /** Every quote matching the search and filters, including any beyond `limit`. */
   total: number
   /** All open quotes per status, ignoring search and filters. */
@@ -54,6 +56,7 @@ export type QuotesSearch = {
   q?: string
   sort?: OfferSort
   order?: 'asc' | 'desc'
+  offset?: number
   /** The quote open in the review panel. */
   quote?: string
 } & Partial<Record<OfferFilterKey, string>>
@@ -71,6 +74,8 @@ export function validateQuotesSearch(raw: Record<string, unknown>): QuotesSearch
   if (status) search.status = status
   if (sort) search.sort = sort
   if (order) search.order = order
+  const offset = typeof raw.offset === 'number' ? raw.offset : Number(raw.offset)
+  if (Number.isInteger(offset) && offset > 0) search.offset = offset
   for (const key of ['q', 'quote', ...offerFilterKeys] as const) {
     const value = raw[key]
     // The router parses a bare number in the URL as a number.
@@ -87,10 +92,14 @@ export function offerQueueQueryOptions(search: QuotesSearch) {
     const value = search[key]
     if (value) params[key] = value
   }
+  if (search.offset) params.offset = String(search.offset)
   return queryOptions({
     queryKey: queryKeys.offerQueue(status, params),
-    queryFn: () =>
-      apiRequest<OfferQueue>('/api/admin/offers?' + new URLSearchParams({ status, ...params }).toString()),
+    queryFn: ({ signal }) =>
+      apiRequest<OfferQueue>(
+        '/api/admin/offers?' + new URLSearchParams({ status, ...params }).toString(),
+        { signal },
+      ),
     // Farmers submit quotes at any time; poll so new ones appear without a reload.
     // TanStack pauses polling while the browser tab is hidden.
     refetchInterval: 30_000,

@@ -6,15 +6,18 @@ import {
   dailyPrices,
   dealPayments,
   deals,
+  farmerBankDetailEvents,
   farmerBankDetails,
   farmerAddresses,
   farmerProfile,
   offerEvents,
   offers,
+  priceRevisions,
   user,
 } from "../db/schema";
 import { getBusinessDate } from "../lib/business-date";
 import { activePaidPaise, fromPaise, paidTotalsByDeal, payablePaise, paymentSummary, toPaise } from "../lib/deal-payments";
+import { rateLimit } from "../lib/rate-limit";
 import { withVerifiedActor } from "../lib/with-verified-actor";
 import { recordInspectionSchema, recordPaymentSchema, voidPaymentSchema } from "../validation/payments";
 import { quantityToKilograms, recordCollectionSchema } from "../validation/quotes";
@@ -44,6 +47,8 @@ const offerQuerySchema = z.object({
   q: z.string().trim().max(100).optional(),
   sort: z.enum(["submitted", "price", "quantity", "ready"]).default("submitted"),
   order: z.enum(["asc", "desc"]).default("desc"),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+  offset: z.coerce.number().int().min(0).default(0),
 });
 
 const offerSortColumns = {
@@ -93,7 +98,10 @@ function quintalsToKilograms(value: string) {
   return `${kilograms}.${remainder}`;
 }
 
-routes.post("/api/admin/claim", (c) =>
+routes.post(
+  "/api/admin/claim",
+  rateLimit({ keyPrefix: "admin-claim", maxRequests: 10, windowMs: 60_000 }),
+  (c) =>
   withVerifiedActor(c, ["farmer", "admin"], async (db, actor) => {
     const configuredPhone = c.env.ADMIN_PHONE_NUMBER;
     if (!configuredPhone) {
@@ -203,7 +211,8 @@ routes.get("/api/admin/offers", async (c) => {
       .innerJoin(dailyPrices, eq(offers.dailyPriceId, dailyPrices.id))
       .where(and(...conditions))
       .orderBy(direction(offerSortColumns[filters.sort]), desc(offers.submittedAt), offers.id)
-      .limit(100);
+      .limit(filters.limit)
+      .offset(filters.offset);
 
     // Open quotes per status regardless of search and filters, for the tabs and the menu.
     const statusCounts = await db
@@ -214,10 +223,14 @@ routes.get("/api/admin/offers", async (c) => {
     const countFor = (status: (typeof statusesByFilter.open)[number]) =>
       statusCounts.find((row) => row.status === status)?.count ?? 0;
 
+    const total = rows[0]?.matchingTotal ?? 0;
+
     return c.json({
       status: filters.status,
-      limit: 100,
-      total: rows[0]?.matchingTotal ?? 0,
+      limit: filters.limit,
+      offset: filters.offset,
+      total,
+      hasMore: filters.offset + rows.length < total,
       counts: {
         pending: countFor("pending"),
         invalid_needs_revision: countFor("invalid_needs_revision"),
@@ -413,10 +426,31 @@ routes.post("/api/admin/offers/:offerId/reject", async (c) => {
   });
 });
 
+const farmersQuerySchema = z.object({
+  q: z.string().trim().max(100).optional(),
+  onboarding: z.enum(["all", "completed", "pending"]).default("all"),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+
 // Every farmer account, including ones that have not finished onboarding,
 // so the buying team can see who has signed up.
-routes.get("/api/admin/farmers", (c) =>
-  withVerifiedActor(c, ["admin"], async (db) => {
+routes.get("/api/admin/farmers", async (c) => {
+  const parsed = farmersQuerySchema.safeParse(c.req.query());
+  if (!parsed.success) return c.json({ error: "Invalid farmer filters." }, 400);
+  const { q, onboarding, limit, offset } = parsed.data;
+
+  return withVerifiedActor(c, ["admin"], async (db) => {
+    const conditions = [
+      eq(user.role, "farmer"),
+      q ? farmerSearchCondition(q) : undefined,
+      onboarding === "completed"
+        ? isNotNull(farmerProfile.onboardedAt)
+        : onboarding === "pending"
+          ? isNull(farmerProfile.onboardedAt)
+          : undefined,
+    ];
+
     const rows = await db
       .select({
         userId: user.id,
@@ -446,6 +480,7 @@ routes.get("/api/admin/farmers", (c) =>
           select max(o.submitted_at) from ${offers} o
           where o.farmer_id = ${farmerProfile.id}
         )`,
+        matchingTotal: sql<number>`count(*) over()`.mapWith(Number),
       })
       .from(user)
       .leftJoin(farmerProfile, eq(farmerProfile.authUserId, user.id))
@@ -453,13 +488,22 @@ routes.get("/api/admin/farmers", (c) =>
         farmerAddresses,
         and(eq(farmerAddresses.farmerId, farmerProfile.id), eq(farmerAddresses.isDefault, true)),
       )
-      .where(eq(user.role, "farmer"))
-      .orderBy(desc(user.createdAt))
-      .limit(500);
+      .where(and(...conditions))
+      .orderBy(desc(user.createdAt), user.id)
+      .limit(limit)
+      .offset(offset);
 
-    return c.json({ limit: 500, farmers: rows });
-  }),
-);
+    const total = rows[0]?.matchingTotal ?? 0;
+
+    return c.json({
+      limit,
+      offset,
+      total,
+      hasMore: offset + rows.length < total,
+      farmers: rows.map(({ matchingTotal, ...farmer }) => farmer),
+    });
+  });
+});
 
 // One farmer's profile, saved addresses and full quote/deal history.
 // Keyed by user id so farmers who never finished onboarding can be opened too.
@@ -526,6 +570,7 @@ routes.get("/api/admin/farmers/:userId", (c) =>
           pickupScheduledOn: deals.pickupScheduledOn,
           collectedOn: deals.collectedOn,
           collectedWeightKg: deals.collectedWeightKg,
+          acceptedWeightKg: deals.acceptedWeightKg,
         })
         .from(offers)
         .innerJoin(dailyPrices, eq(offers.dailyPriceId, dailyPrices.id))
@@ -535,24 +580,42 @@ routes.get("/api/admin/farmers/:userId", (c) =>
         .limit(200),
     ]);
 
+    const dealIds = rows.map((row) => row.dealId).filter((id): id is string => Boolean(id));
+    const paidTotals = await paidTotalsByDeal(db, dealIds);
+
     // Open quotes are only marked expired in the database when the farmer or
     // the queue next touches them, so report overdue ones as expired here.
     const now = new Date();
     return c.json({
       farmer: profile,
       addresses,
-      quotes: rows.map((row) => ({
-        ...row,
-        status:
-          (row.status === "pending" || row.status === "invalid_needs_revision") &&
-          row.expiresAt <= now
-            ? ("expired" as const)
-            : row.status,
-        quantityQuintals: kilogramsToQuintals(row.quantityKg),
-        collectedWeightQuintals: row.collectedWeightKg
-          ? kilogramsToQuintals(row.collectedWeightKg)
-          : null,
-      })),
+      quotes: rows.map((row) => {
+        const pay = row.dealId
+          ? paymentSummary(
+              { acceptedWeightKg: row.acceptedWeightKg, offeredPricePerKg: row.offeredPricePerKg },
+              paidTotals.get(row.dealId),
+            )
+          : null;
+        return {
+          ...row,
+          status:
+            (row.status === "pending" || row.status === "invalid_needs_revision") &&
+            row.expiresAt <= now
+              ? ("expired" as const)
+              : row.status,
+          quantityQuintals: kilogramsToQuintals(row.quantityKg),
+          collectedWeightQuintals: row.collectedWeightKg
+            ? kilogramsToQuintals(row.collectedWeightKg)
+            : null,
+          acceptedWeightQuintals: row.acceptedWeightKg
+            ? kilogramsToQuintals(row.acceptedWeightKg)
+            : null,
+          payableAmount: pay?.payableAmount ?? null,
+          paidAmount: pay?.paidAmount ?? null,
+          outstandingAmount: pay?.outstandingAmount ?? null,
+          paymentStatus: pay?.paymentStatus ?? null,
+        };
+      }),
     });
   }),
 );
@@ -567,10 +630,14 @@ const dealQuerySchema = z.object({
       "to_inspect",
       "awaiting_payment",
       "completed",
+      "cancelled",
       "all",
     ])
     .default("all"),
+  due: z.enum(["overdue", "today"]).optional(),
   q: z.string().trim().max(100).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+  offset: z.coerce.number().int().min(0).default(0),
 });
 
 const awaitingPickup = and(eq(deals.status, "open"), isNull(deals.collectedOn));
@@ -589,6 +656,7 @@ const dealStageConditions = {
   to_inspect: and(eq(deals.status, "open"), isNotNull(deals.collectedOn), isNull(deals.acceptedWeightKg)),
   awaiting_payment: and(eq(deals.status, "open"), isNotNull(deals.acceptedWeightKg)),
   completed: eq(deals.status, "completed"),
+  cancelled: eq(deals.status, "cancelled"),
   all: undefined,
 };
 
@@ -601,6 +669,7 @@ const dealStageOrder = {
   to_inspect: [asc(deals.collectedOn), asc(deals.acceptedAt)],
   awaiting_payment: [asc(deals.inspectedAt), asc(deals.acceptedAt)],
   completed: [desc(deals.updatedAt), desc(deals.acceptedAt)],
+  cancelled: [desc(deals.updatedAt), desc(deals.acceptedAt)],
   all: [desc(deals.acceptedAt)],
 };
 
@@ -623,9 +692,17 @@ function countDealsWhere(condition: ReturnType<typeof and>) {
 routes.get("/api/admin/deals", async (c) => {
   const parsed = dealQuerySchema.safeParse(c.req.query());
   if (!parsed.success) return c.json({ error: "Invalid deal filters." }, 400);
-  const { stage, q } = parsed.data;
+  const { stage, due, q, limit, offset } = parsed.data;
 
   return withVerifiedActor(c, ["admin"], async (db) => {
+    const businessDate = getBusinessDate();
+    const dueCondition =
+      due === "overdue"
+        ? and(dealStageConditions.awaiting_collection, lt(deals.pickupScheduledOn, businessDate))
+        : due === "today"
+          ? and(dealStageConditions.awaiting_collection, eq(deals.pickupScheduledOn, businessDate))
+          : undefined;
+
     const rows = await db
       .select({
         id: deals.id,
@@ -662,12 +739,12 @@ routes.get("/api/admin/deals", async (c) => {
       .innerJoin(farmerProfile, eq(deals.farmerId, farmerProfile.id))
       .innerJoin(user, eq(farmerProfile.authUserId, user.id))
       .leftJoin(farmerBankDetails, eq(farmerBankDetails.id, deals.bankDetailId))
-      .where(and(dealStageConditions[stage], q ? farmerSearchCondition(q) : undefined))
+      .where(and(dealStageConditions[stage], dueCondition, q ? farmerSearchCondition(q) : undefined))
       .orderBy(...dealStageOrder[stage], deals.id)
-      .limit(100);
+      .limit(limit)
+      .offset(offset);
 
     // Every deal per stage regardless of search, for the tabs, and pickups due for the Today page.
-    const businessDate = getBusinessDate();
     const { awaiting_collection: awaitingCollection } = dealStageConditions;
     const [{ pickupsOverdue, pickupsToday, ...counts }] = await db
       .select({
@@ -678,6 +755,7 @@ routes.get("/api/admin/deals", async (c) => {
         to_inspect: countDealsWhere(dealStageConditions.to_inspect),
         awaiting_payment: countDealsWhere(dealStageConditions.awaiting_payment),
         completed: countDealsWhere(dealStageConditions.completed),
+        cancelled: countDealsWhere(dealStageConditions.cancelled),
         all: count(),
         pickupsOverdue: countDealsWhere(and(awaitingCollection, lt(deals.pickupScheduledOn, businessDate))),
         pickupsToday: countDealsWhere(and(awaitingCollection, eq(deals.pickupScheduledOn, businessDate))),
@@ -709,12 +787,21 @@ routes.get("/api/admin/deals", async (c) => {
     ]);
     const paymentsByDeal = new Map<string, Omit<(typeof paymentRows)[number], "dealId">[]>();
     for (const { dealId, ...payment } of paymentRows) {
-      paymentsByDeal.set(dealId, [...(paymentsByDeal.get(dealId) ?? []), payment]);
+      let list = paymentsByDeal.get(dealId);
+      if (!list) {
+        list = [];
+        paymentsByDeal.set(dealId, list);
+      }
+      list.push(payment);
     }
 
+    const total = rows[0]?.matchingTotal ?? 0;
+
     return c.json({
-      limit: 100,
-      total: rows[0]?.matchingTotal ?? 0,
+      limit,
+      offset,
+      total,
+      hasMore: offset + rows.length < total,
       counts,
       pickupsDue: { overdue: pickupsOverdue, today: pickupsToday },
       // Lets the admin page mark overdue pickups by India's date, not the computer's.
@@ -748,7 +835,10 @@ routes.post("/api/admin/deals/:dealId/pickup-date", async (c) => {
   }
   const parsed = z.object({ pickupScheduledOn: calendarDateQuery }).safeParse(body);
   if (!parsed.success) {
-    return c.json({ error: "Enter a valid pickup date in DD-MM-YYYY format." }, 400);
+    return c.json({ error: "Enter a valid pickup date (YYYY-MM-DD)." }, 400);
+  }
+  if (parsed.data.pickupScheduledOn < getBusinessDate()) {
+    return c.json({ error: "The pickup date cannot be in the past." }, 400);
   }
 
   return withVerifiedActor(c, ["admin"], async (db, actor) => {
@@ -760,12 +850,14 @@ routes.post("/api/admin/deals/:dealId/pickup-date", async (c) => {
           status: deals.status,
           pickupLocation: deals.pickupLocation,
           pickupScheduledOn: deals.pickupScheduledOn,
+          collectedOn: deals.collectedOn,
         })
         .from(deals)
         .where(eq(deals.id, dealId.data))
         .for("update");
       if (!deal) return { kind: "missing" as const };
       if (deal.status !== "open") return { kind: "closed" as const };
+      if (deal.collectedOn) return { kind: "collected" as const };
       if (!deal.pickupLocation) return { kind: "location_missing" as const };
 
       const now = new Date();
@@ -788,6 +880,9 @@ routes.post("/api/admin/deals/:dealId/pickup-date", async (c) => {
 
     if (result.kind === "missing") return c.json({ error: "Deal not found." }, 404);
     if (result.kind === "closed") return c.json({ error: "Pickup dates can only be changed for open deals." }, 409);
+    if (result.kind === "collected") {
+      return c.json({ error: "This deal has already been collected, so the pickup date can no longer be changed." }, 409);
+    }
     if (result.kind === "location_missing") {
       return c.json({ error: "Ask the farmer to provide a pickup location before scheduling the driver." }, 409);
     }
@@ -1169,6 +1264,336 @@ routes.post("/api/admin/deals/:dealId/payments/:paymentId/void", async (c) => {
       return c.json({ error: "Payment not found, or it was already voided." }, 404);
     }
     return c.json({ dealStatus: "open" as const, ...result.summary });
+  });
+});
+
+const cancelDealSchema = z.object({
+  reason: z.string().trim().min(1, "Enter a reason for cancelling this deal.").max(500),
+});
+
+routes.post("/api/admin/deals/:dealId/cancel", async (c) => {
+  const dealId = z.string().uuid().safeParse(c.req.param("dealId"));
+  if (!dealId.success) return c.json({ error: "Invalid deal ID." }, 400);
+  const json = await readJson(c);
+  if (!json.ok) return c.json({ error: "Request body must be valid JSON." }, 400);
+  const parsed = cancelDealSchema.safeParse(json.body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message ?? "Enter a reason for cancelling this deal." }, 400);
+  }
+
+  return withVerifiedActor(c, ["admin"], async (db, actor) => {
+    const result = await db.transaction(async (tx) => {
+      const [deal] = await tx
+        .select({
+          id: deals.id,
+          offerId: deals.offerId,
+          status: deals.status,
+        })
+        .from(deals)
+        .where(eq(deals.id, dealId.data))
+        .for("update");
+      if (!deal) return { kind: "missing" as const };
+      if (deal.status !== "open") return { kind: "not_open" as const, status: deal.status };
+
+      if ((await activePaidPaise(tx, deal.id)) > 0n) {
+        return { kind: "has_payments" as const };
+      }
+
+      const now = new Date();
+      await tx
+        .update(deals)
+        .set({ status: "cancelled", updatedAt: now })
+        .where(eq(deals.id, deal.id));
+
+      await tx.insert(offerEvents).values({
+        offerId: deal.offerId,
+        eventType: "deal_cancelled",
+        oldValues: { status: "open" },
+        newValues: { status: "cancelled" },
+        reason: parsed.data.reason,
+        actorType: "admin",
+        actorId: actor.id,
+      });
+
+      return { kind: "cancelled" as const };
+    });
+
+    if (result.kind === "missing") return c.json({ error: "Deal not found." }, 404);
+    if (result.kind === "not_open") {
+      return c.json(
+        {
+          error:
+            result.status === "cancelled"
+              ? "This deal is already cancelled."
+              : "Completed deals cannot be cancelled. Void payments first if needed.",
+        },
+        409,
+      );
+    }
+    if (result.kind === "has_payments") {
+      return c.json(
+        { error: "Void all recorded payments on this deal before cancelling it." },
+        409,
+      );
+    }
+    return c.json({ status: "cancelled" as const });
+  });
+});
+
+routes.get("/api/admin/deals/:dealId/events", (c) =>
+  withVerifiedActor(c, ["admin"], async (db) => {
+    const dealId = z.string().uuid().safeParse(c.req.param("dealId"));
+    if (!dealId.success) return c.json({ error: "Invalid deal ID." }, 400);
+
+    const [deal] = await db
+      .select({ id: deals.id, offerId: deals.offerId })
+      .from(deals)
+      .where(eq(deals.id, dealId.data))
+      .limit(1);
+    if (!deal) return c.json({ error: "Deal not found." }, 404);
+
+    const events = await db
+      .select({
+        id: offerEvents.id,
+        eventType: offerEvents.eventType,
+        oldValues: offerEvents.oldValues,
+        newValues: offerEvents.newValues,
+        reason: offerEvents.reason,
+        actorType: offerEvents.actorType,
+        actorId: offerEvents.actorId,
+        createdAt: offerEvents.createdAt,
+      })
+      .from(offerEvents)
+      .where(eq(offerEvents.offerId, deal.offerId))
+      .orderBy(desc(offerEvents.createdAt), desc(offerEvents.id));
+
+    return c.json({ dealId: deal.id, offerId: deal.offerId, events });
+  }),
+);
+
+const auditLogQuerySchema = z.object({
+  category: z.enum(["all", "offers", "bank", "prices"]).default("all"),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+
+type AuditEntry = {
+  id: string;
+  category: "offers" | "bank" | "prices";
+  eventType: string;
+  actorType: string;
+  actorId: string | null;
+  farmerUserId: string | null;
+  farmerName: string | null;
+  farmerPhoneNumber: string | null;
+  summary: string;
+  reason: string | null;
+  metadata: Record<string, unknown> | null;
+  createdAt: string;
+};
+
+routes.get("/api/admin/audit-logs", async (c) => {
+  const parsed = auditLogQuerySchema.safeParse(c.req.query());
+  if (!parsed.success) return c.json({ error: "Invalid audit log filters." }, 400);
+  const { category, limit, offset } = parsed.data;
+
+  return withVerifiedActor(c, ["admin"], async (db) => {
+    // Fetch enough rows from each enabled source to satisfy offset + limit after merging.
+    const fetchLimit = offset + limit + 1;
+
+    const [offerRows, bankRows, priceRows] = await Promise.all([
+      category === "all" || category === "offers"
+        ? db
+            .select({
+              id: offerEvents.id,
+              eventType: offerEvents.eventType,
+              actorType: offerEvents.actorType,
+              actorId: offerEvents.actorId,
+              reason: offerEvents.reason,
+              oldValues: offerEvents.oldValues,
+              newValues: offerEvents.newValues,
+              createdAt: offerEvents.createdAt,
+              farmerUserId: user.id,
+              farmerName: farmerProfile.aadhaarName,
+              farmerPhoneNumber: user.phoneNumber,
+            })
+            .from(offerEvents)
+            .innerJoin(offers, eq(offerEvents.offerId, offers.id))
+            .innerJoin(farmerProfile, eq(offers.farmerId, farmerProfile.id))
+            .innerJoin(user, eq(farmerProfile.authUserId, user.id))
+            .orderBy(desc(offerEvents.createdAt))
+            .limit(fetchLimit)
+        : Promise.resolve([]),
+      category === "all" || category === "bank"
+        ? db
+            .select({
+              id: farmerBankDetailEvents.id,
+              eventType: farmerBankDetailEvents.eventType,
+              actorType: farmerBankDetailEvents.actorType,
+              actorId: farmerBankDetailEvents.actorId,
+              previousLast4: farmerBankDetailEvents.previousAccountNumberLast4,
+              createdAt: farmerBankDetailEvents.createdAt,
+              accountLabel: farmerBankDetails.label,
+              accountLast4: farmerBankDetails.accountNumberLast4,
+              farmerUserId: user.id,
+              farmerName: farmerProfile.aadhaarName,
+              farmerPhoneNumber: user.phoneNumber,
+            })
+            .from(farmerBankDetailEvents)
+            .innerJoin(farmerBankDetails, eq(farmerBankDetailEvents.bankDetailId, farmerBankDetails.id))
+            .innerJoin(farmerProfile, eq(farmerBankDetailEvents.farmerId, farmerProfile.id))
+            .innerJoin(user, eq(farmerProfile.authUserId, user.id))
+            .orderBy(desc(farmerBankDetailEvents.createdAt))
+            .limit(fetchLimit)
+        : Promise.resolve([]),
+      category === "all" || category === "prices"
+        ? db
+            .select({
+              id: priceRevisions.id,
+              oldPricePerKg: priceRevisions.oldPricePerKg,
+              newPricePerKg: priceRevisions.newPricePerKg,
+              reason: priceRevisions.reason,
+              changedBy: priceRevisions.changedBy,
+              createdAt: priceRevisions.createdAt,
+              businessDate: dailyPrices.businessDate,
+            })
+            .from(priceRevisions)
+            .innerJoin(dailyPrices, eq(priceRevisions.dailyPriceId, dailyPrices.id))
+            .orderBy(desc(priceRevisions.createdAt))
+            .limit(fetchLimit)
+        : Promise.resolve([]),
+    ]);
+
+    const entries: AuditEntry[] = [
+      ...offerRows.map((row) => ({
+        id: `offer:${row.id}`,
+        category: "offers" as const,
+        eventType: row.eventType,
+        actorType: row.actorType,
+        actorId: row.actorId,
+        farmerUserId: row.farmerUserId,
+        farmerName: row.farmerName,
+        farmerPhoneNumber: row.farmerPhoneNumber,
+        summary: row.eventType.replace(/_/g, " "),
+        reason: row.reason,
+        metadata: { oldValues: row.oldValues, newValues: row.newValues },
+        createdAt: row.createdAt.toISOString(),
+      })),
+      ...bankRows.map((row) => ({
+        id: `bank:${row.id}`,
+        category: "bank" as const,
+        eventType: `bank_${row.eventType}`,
+        actorType: row.actorType,
+        actorId: row.actorId,
+        farmerUserId: row.farmerUserId,
+        farmerName: row.farmerName,
+        farmerPhoneNumber: row.farmerPhoneNumber,
+        summary: `Bank account ${row.eventType}: ${row.accountLabel} (••••${row.accountLast4})`,
+        reason: row.previousLast4 ? `Previous ending in ••••${row.previousLast4}` : null,
+        metadata: {
+          accountLabel: row.accountLabel,
+          accountLast4: row.accountLast4,
+          previousLast4: row.previousLast4,
+        },
+        createdAt: row.createdAt.toISOString(),
+      })),
+      ...priceRows.map((row) => ({
+        id: `price:${row.id}`,
+        category: "prices" as const,
+        eventType: row.oldPricePerKg ? "daily_price_updated" : "daily_price_published",
+        actorType: "admin",
+        actorId: row.changedBy,
+        farmerUserId: null,
+        farmerName: null,
+        farmerPhoneNumber: null,
+        summary: row.oldPricePerKg
+          ? `Base price for ${row.businessDate}: ₹${row.oldPricePerKg}/kg → ₹${row.newPricePerKg}/kg`
+          : `Base price published for ${row.businessDate}: ₹${row.newPricePerKg}/kg`,
+        reason: row.reason,
+        metadata: {
+          businessDate: row.businessDate,
+          oldPricePerKg: row.oldPricePerKg,
+          newPricePerKg: row.newPricePerKg,
+        },
+        createdAt: row.createdAt.toISOString(),
+      })),
+    ];
+
+    entries.sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0));
+    const page = entries.slice(offset, offset + limit);
+
+    return c.json({
+      category,
+      limit,
+      offset,
+      hasMore: entries.length > offset + limit,
+      entries: page,
+    });
+  });
+});
+
+const dispatchQuerySchema = z.object({
+  range: z.enum(["overdue", "today", "upcoming", "all"]).default("all"),
+  date: calendarDateQuery.optional(),
+});
+
+routes.get("/api/admin/dispatch", async (c) => {
+  const parsed = dispatchQuerySchema.safeParse(c.req.query());
+  if (!parsed.success) return c.json({ error: "Invalid dispatch filters." }, 400);
+  const { range, date } = parsed.data;
+
+  return withVerifiedActor(c, ["admin"], async (db) => {
+    const businessDate = getBusinessDate();
+    const dateCondition = date
+      ? eq(deals.pickupScheduledOn, date)
+      : range === "overdue"
+        ? lt(deals.pickupScheduledOn, businessDate)
+        : range === "today"
+          ? eq(deals.pickupScheduledOn, businessDate)
+          : range === "upcoming"
+            ? gt(deals.pickupScheduledOn, businessDate)
+            : undefined;
+
+    const rows = await db
+      .select({
+        id: deals.id,
+        farmerUserId: user.id,
+        farmerName: farmerProfile.aadhaarName,
+        farmerPhoneNumber: user.phoneNumber,
+        farmerVillage: farmerProfile.village,
+        farmerMandal: farmerProfile.mandal,
+        pickupScheduledOn: deals.pickupScheduledOn,
+        pickupLocation: deals.pickupLocation,
+        quantityKg: deals.quantityKg,
+        offeredPricePerKg: deals.offeredPricePerKg,
+        moisturePercent: deals.moisturePercent,
+        beanCountPer100g: deals.beanCountPer100g,
+      })
+      .from(deals)
+      .innerJoin(farmerProfile, eq(deals.farmerId, farmerProfile.id))
+      .innerJoin(user, eq(farmerProfile.authUserId, user.id))
+      .where(and(dealStageConditions.awaiting_collection, dateCondition))
+      .orderBy(
+        asc(deals.pickupScheduledOn),
+        asc(farmerProfile.mandal),
+        asc(farmerProfile.village),
+        asc(deals.acceptedAt),
+      )
+      .limit(200);
+
+    const stops = rows.map((row) => ({
+      ...row,
+      quantityQuintals: kilogramsToQuintals(row.quantityKg),
+      isOverdue: Boolean(row.pickupScheduledOn && row.pickupScheduledOn < businessDate),
+      isToday: row.pickupScheduledOn === businessDate,
+    }));
+
+    return c.json({
+      businessDate,
+      range,
+      totalStops: stops.length,
+      stops,
+    });
   });
 });
 

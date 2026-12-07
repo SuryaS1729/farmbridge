@@ -15,6 +15,7 @@ export const dealTabs = [
   'to_inspect',
   'awaiting_payment',
   'completed',
+  'cancelled',
   'all',
 ] as const
 
@@ -74,6 +75,7 @@ export type AdminDeal = FarmerDetails & {
 
 /** After collection: inspect, then pay until the deal completes itself. */
 export function workStage(deal: AdminDeal): WorkStage {
+  if (deal.status === 'cancelled') return 'cancelled'
   if (deal.stage !== 'collected') return deal.stage
   if (deal.status === 'completed') return 'completed'
   return deal.acceptedWeightKg ? 'awaiting_payment' : 'to_inspect'
@@ -81,6 +83,8 @@ export function workStage(deal: AdminDeal): WorkStage {
 
 type DealList = {
   limit: number
+  offset: number
+  hasMore: boolean
   /** Every deal matching the stage and search, including any beyond `limit`. */
   total: number
   /** All deals per stage, ignoring the search. */
@@ -95,7 +99,9 @@ type DealList = {
 /** The Deals page's URL. A missing stage means the default, awaiting collection. */
 export type DealsSearch = {
   stage?: Exclude<DealTab, 'awaiting_collection'>
+  due?: 'overdue' | 'today'
   q?: string
+  offset?: number
 }
 
 /** Keeps only known values, so a mistyped link falls back to the default view. */
@@ -105,18 +111,24 @@ export function validateDealsSearch(raw: Record<string, unknown>): DealsSearch {
     (item): item is Exclude<DealTab, 'awaiting_collection'> => item !== 'awaiting_collection' && item === raw.stage,
   )
   if (stage) search.stage = stage
+  if (raw.due === 'overdue' || raw.due === 'today') search.due = raw.due
   // The router parses a bare number in the URL as a number.
   const q = typeof raw.q === 'string' || typeof raw.q === 'number' ? String(raw.q).trim() : ''
   if (q) search.q = q
+  const offset = typeof raw.offset === 'number' ? raw.offset : Number(raw.offset)
+  if (Number.isInteger(offset) && offset > 0) search.offset = offset
   return search
 }
 
 export function dealListQueryOptions(search: DealsSearch) {
   const params: Record<string, string> = { stage: search.stage ?? 'awaiting_collection' }
+  if (search.due) params.due = search.due
   if (search.q) params.q = search.q
+  if (search.offset) params.offset = String(search.offset)
   return queryOptions({
     queryKey: queryKeys.dealList(params),
-    queryFn: () => apiRequest<DealList>('/api/admin/deals?' + new URLSearchParams(params).toString()),
+    queryFn: ({ signal }) =>
+      apiRequest<DealList>('/api/admin/deals?' + new URLSearchParams(params).toString(), { signal }),
     // Farmers' actions change deals too; poll so the table stays current without a reload.
     // TanStack pauses polling while the browser tab is hidden.
     refetchInterval: 60_000,

@@ -30,7 +30,7 @@ export function AdminLayout() {
   const { session, signOut, signingOut, signOutError } = useAdminAuth()
 
   return (
-    <main className="flex min-h-screen flex-col bg-muted/40">
+    <div className="flex min-h-screen flex-col bg-muted/40">
       <header className="sticky top-0 z-10 flex h-14 items-center justify-between gap-4 border-b bg-background px-4 sm:px-8">
         <div className="flex min-w-0 items-center gap-2 sm:gap-6">
           <Link to="/" className="flex items-center gap-2 font-heading text-sm" aria-label="Farmbridge home">
@@ -50,8 +50,14 @@ export function AdminLayout() {
             <Link to="/deals" className={navLinkClass}>
               Deals
             </Link>
+            <Link to="/dispatch" className={navLinkClass}>
+              Dispatch
+            </Link>
             <Link to="/farmers" className={navLinkClass}>
               Farmers
+            </Link>
+            <Link to="/audit" className={navLinkClass}>
+              Audit log
             </Link>
           </nav>
         </div>
@@ -67,22 +73,24 @@ export function AdminLayout() {
         </div>
       </header>
 
-      {signOutError ? (
-        <div className="mx-auto w-full max-w-7xl px-4 pt-4 sm:px-8">
-          <Alert variant="destructive">
-            <AlertDescription>{signOutError}</AlertDescription>
-          </Alert>
-        </div>
-      ) : null}
+      <main className="flex flex-1 flex-col">
+        {signOutError ? (
+          <div className="mx-auto w-full max-w-7xl px-4 pt-4 sm:px-8">
+            <Alert variant="destructive">
+              <AlertDescription>{signOutError}</AlertDescription>
+            </Alert>
+          </div>
+        ) : null}
 
-      <Outlet />
+        <Outlet />
+      </main>
 
       <footer className="flex justify-between border-t bg-background px-4 py-3 text-xs text-muted-foreground sm:px-8">
         <span>Farmbridge admin</span>
-        <span>Local development · Asia/Kolkata</span>
+        <span>{import.meta.env.DEV ? 'Local development · Asia/Kolkata' : 'Asia/Kolkata'}</span>
       </footer>
 
       <Toaster />
-    </main>
+    </div>
   )
 }

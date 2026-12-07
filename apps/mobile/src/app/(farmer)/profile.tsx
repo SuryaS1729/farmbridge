@@ -61,6 +61,7 @@ export default function ProfileScreen() {
         <View style={styles.topline}>
           <Pressable
             accessibilityRole="button"
+            hitSlop={10}
             onPress={() => router.back()}
             style={styles.backButton}
           >

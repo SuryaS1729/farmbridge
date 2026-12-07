@@ -2,8 +2,7 @@ import { QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { authClient } from '@/lib/auth-client';
 import { queryClient } from '@/lib/query-client';
 import { useEffect } from 'react';
-import { useFonts } from 'expo-font';
-import { Stack, usePathname } from 'expo-router';
+import { type ErrorBoundaryProps, Stack, usePathname, useSegments } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
@@ -17,14 +16,36 @@ import { Space } from '@/constants/theme';
 // Keep the native splash (app background colour) up until the first real screen is known.
 SplashScreen.preventAutoHideAsync();
 
+export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
+  return (
+    <ThemedView style={styles.loading}>
+      <View style={styles.errorBox}>
+        <ThemedText type="subtitle" style={styles.centerText}>
+          Something went wrong
+        </ThemedText>
+        <ThemedText themeColor="textSecondary" style={styles.centerText}>
+          {error.message || 'An unexpected error occurred.'}
+        </ThemedText>
+        <Button label="Try again" onPress={retry} />
+      </View>
+    </ThemedView>
+  );
+}
+
 type OnboardingStatus = 'loading' | 'needed' | 'done' | 'error';
 
 function ScreenTracker() {
   const pathname = usePathname();
+  const segments = useSegments();
 
   useEffect(() => {
-    posthog?.screen(pathname);
-  }, [pathname]);
+    // Normalize dynamic routes (e.g. /deal/[dealId]) so PostHog doesn't record raw UUIDs.
+    const routePattern =
+      segments.length > 0
+        ? '/' + segments.filter((segment) => !segment.startsWith('(')).join('/')
+        : pathname;
+    posthog?.screen(routePattern || '/');
+  }, [pathname, segments]);
 
   return null;
 }
@@ -61,11 +82,12 @@ function AppRoot() {
   }, [session?.user.id]);
 
   // Phones are often shared in a family: once signed out, drop every cached
-  // quote, address and profile so the next person can never see them.
-  // Runs after the farmer screens have unmounted, so no query is mid-use.
+  // quote, address and profile and reset PostHog identity so the next person
+  // never inherits the previous farmer's data or analytics session.
   useEffect(() => {
     if (!isPending && !userId) {
       queryClient.clear();
+      posthog?.reset();
     }
   }, [isPending, userId]);
 

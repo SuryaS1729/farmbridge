@@ -14,6 +14,7 @@ import {
   withBranchNames,
 } from "../lib/farmer-bank-details";
 import { ensureFarmerProfileId } from "../lib/farmer-addresses";
+import { rateLimit } from "../lib/rate-limit";
 import { type ApiContext, withVerifiedActor } from "../lib/with-verified-actor";
 import {
   errorResponse,
@@ -332,6 +333,11 @@ const revealBankAccountRoute = createRoute({
   },
 });
 
+routes.use(
+  "/api/farmer/bank-details/:bankDetailId/reveal",
+  rateLimit({ keyPrefix: "farmer-bank-reveal", maxRequests: 15, windowMs: 60_000 }),
+);
+
 routes.openapi(
   revealBankAccountRoute,
   (c) =>
@@ -439,7 +445,10 @@ routes.get("/api/admin/bank-details/:bankDetailId", (c) =>
 
 // Returns one account's full number for making a payment. Every call is
 // recorded. POST (not GET) so it is never cached or prefetched.
-routes.post("/api/admin/bank-details/:bankDetailId/reveal", (c) =>
+routes.post(
+  "/api/admin/bank-details/:bankDetailId/reveal",
+  rateLimit({ keyPrefix: "admin-bank-reveal", maxRequests: 20, windowMs: 60_000 }),
+  (c) =>
   withVerifiedActor(c, ["admin"], async (db, actor) => {
     const bankDetailId = bankDetailIdSchema.safeParse(c.req.param("bankDetailId"));
     if (!bankDetailId.success) return c.json({ error: "Invalid bank account ID." }, 400);
