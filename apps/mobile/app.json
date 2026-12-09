@@ -9,8 +9,11 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "icon": "./assets/expo.icon",
-       "bundleIdentifier": "com.surya7314.farmer"
-
+      "bundleIdentifier": "com.surya7314.farmer",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Allow FarmBridge to use your camera to take a profile photo.",
+        "NSPhotoLibraryUsageDescription": "Allow FarmBridge to access your photo library so you can upload a profile photo."
+      }
     },
     "android": {
       "adaptiveIcon": {
@@ -20,7 +23,10 @@
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.surya7314.farmer"
+      "package": "com.surya7314.farmer",
+      "permissions": [
+        "android.permission.CAMERA"
+      ]
     },
     "web": {
       "output": "static",
@@ -45,7 +51,29 @@
       "expo-image",
       "expo-localization",
       "expo-status-bar",
-      "expo-web-browser"
+      "expo-web-browser",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow FarmBridge to access your photo library so you can upload a profile photo.",
+          "cameraPermission": "Allow FarmBridge to use your camera to take a profile photo.",
+          "microphonePermission": false,
+          "colors": {
+            "cropToolbarColor": "#F2EFE7",
+            "cropToolbarIconColor": "#15150F",
+            "cropToolbarActionTextColor": "#3E6B3A",
+            "cropBackgroundColor": "#1C2119"
+          },
+          "dark": {
+            "colors": {
+              "cropToolbarColor": "#1C2119",
+              "cropToolbarIconColor": "#FBFAF6",
+              "cropToolbarActionTextColor": "#7DBE5F",
+              "cropBackgroundColor": "#15150F"
+            }
+          }
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

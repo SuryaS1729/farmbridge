@@ -4,6 +4,7 @@ import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { router, type Href } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { EditableProfileAvatar } from "@/components/profile-photo-picker";
 import { Card } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Icon, type IconName } from "@/components/ui/icon";
@@ -73,9 +74,7 @@ export default function ProfileScreen() {
         </View>
 
         <View style={styles.identity}>
-          <View style={[styles.avatar, { backgroundColor: theme.accentSoft }]}>
-            <Icon name="person" size={60} color={theme.accent} />
-          </View>
+          <EditableProfileAvatar avatarUrl={profileResult.data?.avatarUrl} size={104} />
           <View style={styles.identityText}>
             <ThemedText type="subtitle" style={styles.center}>
               {name || "Farmer"}
@@ -194,13 +193,6 @@ const styles = StyleSheet.create({
   },
   backButton: { paddingVertical: Space.two, paddingRight: Space.four },
   identity: { alignItems: "center", gap: Space.three },
-  avatar: {
-    width: 104,
-    height: 104,
-    borderRadius: 52,
-    justifyContent: "center",
-    alignItems: "center",
-  },
   identityText: { alignItems: "center", gap: Space.one },
   center: { textAlign: "center" },
   editLink: { flexDirection: "row", alignItems: "center", gap: 2 },

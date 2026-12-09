@@ -30,6 +30,12 @@ export const API_BASE_URL = (
   import.meta.env.VITE_API_URL ?? 'http://localhost:8787'
 ).replace(/\/$/, '')
 
+export function resolveMediaUrl(url: string | null | undefined): string | null {
+  if (!url) return null
+  if (/^https?:\/\//i.test(url)) return url
+  return `${API_BASE_URL}${url.startsWith('/') ? url : `/${url}`}`
+}
+
 export async function apiRequest<T>(
   path: string,
   options: { method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'; body?: unknown; signal?: AbortSignal } = {},

@@ -2078,12 +2078,19 @@
                         }
                       ]
                     },
+                    "avatarUrl": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "onboarded": {
                       "type": "boolean"
                     }
                   },
                   "required": [
                     "profile",
+                    "avatarUrl",
                     "onboarded"
                   ]
                 }
@@ -2183,12 +2190,19 @@
                     "profile": {
                       "$ref": "#/components/schemas/FarmerProfile"
                     },
+                    "avatarUrl": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "onboarded": {
                       "type": "boolean"
                     }
                   },
                   "required": [
                     "profile",
+                    "avatarUrl",
                     "onboarded"
                   ]
                 }
@@ -2201,6 +2215,157 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Phone number not verified, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The request could not be completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/farmer/avatar": {
+      "post": {
+        "tags": [
+          "Farmer"
+        ],
+        "summary": "Upload or replace the farmer's profile photo",
+        "description": "Accepts a multipart form with a JPEG, PNG, or WebP image (up to 5 MB) and stores it in Cloudflare R2.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The stored photo URL.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "avatarUrl": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "avatarUrl"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing, unsupported, or oversized image.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Phone number not verified, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many upload attempts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The request could not be completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Farmer"
+        ],
+        "summary": "Remove the farmer's profile photo",
+        "responses": {
+          "200": {
+            "description": "The photo was removed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "avatarUrl": {
+                      "type": "null"
+                    }
+                  },
+                  "required": [
+                    "avatarUrl"
+                  ]
                 }
               }
             }

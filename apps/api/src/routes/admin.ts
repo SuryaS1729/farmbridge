@@ -15,6 +15,7 @@ import {
   priceRevisions,
   user,
 } from "../db/schema";
+import { resolveAvatarUrl } from "../lib/avatars";
 import { getBusinessDate } from "../lib/business-date";
 import { activePaidPaise, fromPaise, paidTotalsByDeal, payablePaise, paymentSummary, toPaise } from "../lib/deal-payments";
 import { rateLimit } from "../lib/rate-limit";
@@ -185,6 +186,7 @@ routes.get("/api/admin/offers", async (c) => {
         id: offers.id,
         farmerUserId: user.id,
         farmerPhoneNumber: user.phoneNumber,
+        farmerImage: user.image,
         farmerName: farmerProfile.aadhaarName,
         farmerVillage: farmerProfile.village,
         farmerMandal: farmerProfile.mandal,
@@ -235,8 +237,9 @@ routes.get("/api/admin/offers", async (c) => {
         pending: countFor("pending"),
         invalid_needs_revision: countFor("invalid_needs_revision"),
       },
-      offers: rows.map(({ matchingTotal, ...offer }) => ({
+      offers: rows.map(({ matchingTotal, farmerImage, ...offer }) => ({
         ...offer,
+        farmerAvatarUrl: resolveAvatarUrl(c.env, farmerImage),
         quantityQuintals: kilogramsToQuintals(offer.quantityKg),
       })),
     });
@@ -455,6 +458,7 @@ routes.get("/api/admin/farmers", async (c) => {
       .select({
         userId: user.id,
         phoneNumber: user.phoneNumber,
+        image: user.image,
         signedUpAt: user.createdAt,
         aadhaarName: farmerProfile.aadhaarName,
         village: farmerProfile.village,
@@ -500,7 +504,10 @@ routes.get("/api/admin/farmers", async (c) => {
       offset,
       total,
       hasMore: offset + rows.length < total,
-      farmers: rows.map(({ matchingTotal, ...farmer }) => farmer),
+      farmers: rows.map(({ matchingTotal, image, ...farmer }) => ({
+        ...farmer,
+        avatarUrl: resolveAvatarUrl(c.env, image),
+      })),
     });
   });
 });
@@ -516,6 +523,7 @@ routes.get("/api/admin/farmers/:userId", (c) =>
       .select({
         userId: user.id,
         phoneNumber: user.phoneNumber,
+        image: user.image,
         signedUpAt: user.createdAt,
         profileId: farmerProfile.id,
         aadhaarName: farmerProfile.aadhaarName,
@@ -532,7 +540,8 @@ routes.get("/api/admin/farmers/:userId", (c) =>
 
     if (!farmer) return c.json({ error: "Farmer not found." }, 404);
 
-    const { profileId, ...profile } = farmer;
+    const { profileId, image, ...rest } = farmer;
+    const profile = { ...rest, avatarUrl: resolveAvatarUrl(c.env, image) };
     if (!profileId) {
       return c.json({ farmer: profile, addresses: [], quotes: [] });
     }
@@ -623,6 +632,8 @@ routes.get("/api/admin/farmers/:userId", (c) =>
 const dealQuerySchema = z.object({
   stage: z
     .enum([
+      "active",
+      "prep",
       "needs_location",
       "to_schedule",
       "awaiting_collection",
@@ -631,12 +642,13 @@ const dealQuerySchema = z.object({
       "awaiting_payment",
       "completed",
       "cancelled",
+      "closed",
       "all",
     ])
     .default("all"),
   due: z.enum(["overdue", "today"]).optional(),
   q: z.string().trim().max(100).optional(),
-  limit: z.coerce.number().int().min(1).max(100).default(50),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
   offset: z.coerce.number().int().min(0).default(0),
 });
 
@@ -644,6 +656,8 @@ const awaitingPickup = and(eq(deals.status, "open"), isNull(deals.collectedOn));
 
 // Where a deal is between acceptance and collection. Keep in step with dealStage below.
 const dealStageConditions = {
+  active: eq(deals.status, "open"),
+  prep: and(awaitingPickup, isNull(deals.pickupScheduledOn)),
   needs_location: and(awaitingPickup, isNull(deals.pickupLocation)),
   to_schedule: and(awaitingPickup, isNotNull(deals.pickupLocation), isNull(deals.pickupScheduledOn)),
   awaiting_collection: and(
@@ -657,11 +671,14 @@ const dealStageConditions = {
   awaiting_payment: and(eq(deals.status, "open"), isNotNull(deals.acceptedWeightKg)),
   completed: eq(deals.status, "completed"),
   cancelled: eq(deals.status, "cancelled"),
+  closed: ne(deals.status, "open"),
   all: undefined,
 };
 
 // Most urgent first: whoever has waited longest, or is due soonest.
 const dealStageOrder = {
+  active: [asc(deals.pickupScheduledOn), asc(deals.acceptedAt)],
+  prep: [asc(deals.readyOn), asc(deals.acceptedAt)],
   needs_location: [asc(deals.acceptedAt)],
   to_schedule: [asc(deals.readyOn), asc(deals.acceptedAt)],
   awaiting_collection: [asc(deals.pickupScheduledOn), asc(deals.acceptedAt)],
@@ -670,6 +687,7 @@ const dealStageOrder = {
   awaiting_payment: [asc(deals.inspectedAt), asc(deals.acceptedAt)],
   completed: [desc(deals.updatedAt), desc(deals.acceptedAt)],
   cancelled: [desc(deals.updatedAt), desc(deals.acceptedAt)],
+  closed: [desc(deals.updatedAt), desc(deals.acceptedAt)],
   all: [desc(deals.acceptedAt)],
 };
 
@@ -689,6 +707,98 @@ function countDealsWhere(condition: ReturnType<typeof and>) {
   return sql<number>`count(*) filter (where ${condition})`.mapWith(Number);
 }
 
+const adminDealSelect = {
+  id: deals.id,
+  offerId: deals.offerId,
+  farmerUserId: user.id,
+  farmerPhoneNumber: user.phoneNumber,
+  farmerImage: user.image,
+  farmerName: farmerProfile.aadhaarName,
+  farmerVillage: farmerProfile.village,
+  farmerMandal: farmerProfile.mandal,
+  farmerFarmSizeAcres: farmerProfile.farmSizeAcres,
+  farmerCocoaTreeCount: farmerProfile.cocoaTreeCount,
+  offeredPricePerKg: deals.offeredPricePerKg,
+  quantityKg: deals.quantityKg,
+  moisturePercent: deals.moisturePercent,
+  beanCountPer100g: deals.beanCountPer100g,
+  readyOn: deals.readyOn,
+  pickupLocation: deals.pickupLocation,
+  pickupScheduledOn: deals.pickupScheduledOn,
+  collectedOn: deals.collectedOn,
+  collectedWeightKg: deals.collectedWeightKg,
+  acceptedWeightKg: deals.acceptedWeightKg,
+  inspectionNotes: deals.inspectionNotes,
+  inspectedAt: deals.inspectedAt,
+  // Which account the admin pays into; the full number is revealed separately.
+  bankDetailId: deals.bankDetailId,
+  bankAccountLabel: farmerBankDetails.label,
+  bankAccountLast4: farmerBankDetails.accountNumberLast4,
+  status: deals.status,
+  acceptedAt: deals.acceptedAt,
+};
+
+async function attachDealPayments<
+  T extends {
+    id: string;
+    farmerImage: string | null;
+    status: "open" | "completed" | "cancelled";
+    pickupLocation: string | null;
+    pickupScheduledOn: string | null;
+    collectedOn: string | null;
+    quantityKg: string;
+    collectedWeightKg: string | null;
+    acceptedWeightKg: string | null;
+    offeredPricePerKg: string;
+  },
+>(db: Parameters<typeof paidTotalsByDeal>[0], env: CloudflareBindings, rows: T[]) {
+  const dealIds = rows.map((row) => row.id);
+  const [paidTotals, paymentRows] = await Promise.all([
+    paidTotalsByDeal(db, dealIds),
+    dealIds.length === 0
+      ? Promise.resolve([])
+      : db
+          .select({
+            id: dealPayments.id,
+            dealId: dealPayments.dealId,
+            amount: dealPayments.amount,
+            paidOn: dealPayments.paidOn,
+            method: dealPayments.method,
+            reference: dealPayments.reference,
+            note: dealPayments.note,
+            recordedAt: dealPayments.recordedAt,
+            voidedAt: dealPayments.voidedAt,
+            voidReason: dealPayments.voidReason,
+          })
+          .from(dealPayments)
+          .where(inArray(dealPayments.dealId, dealIds))
+          .orderBy(desc(dealPayments.paidOn), desc(dealPayments.recordedAt)),
+  ]);
+  const paymentsByDeal = new Map<string, Omit<(typeof paymentRows)[number], "dealId">[]>();
+  for (const { dealId, ...payment } of paymentRows) {
+    let list = paymentsByDeal.get(dealId);
+    if (!list) {
+      list = [];
+      paymentsByDeal.set(dealId, list);
+    }
+    list.push(payment);
+  }
+  return rows.map(({ farmerImage, ...deal }) => ({
+    ...deal,
+    farmerAvatarUrl: resolveAvatarUrl(env, farmerImage),
+    stage: dealStage(deal),
+    quantityQuintals: kilogramsToQuintals(deal.quantityKg),
+    collectedWeightQuintals: deal.collectedWeightKg
+      ? kilogramsToQuintals(deal.collectedWeightKg)
+      : null,
+    acceptedWeightQuintals: deal.acceptedWeightKg
+      ? kilogramsToQuintals(deal.acceptedWeightKg)
+      : null,
+    ...paymentSummary(deal, paidTotals.get(deal.id)),
+    payments: paymentsByDeal.get(deal.id) ?? [],
+  }));
+}
+
 routes.get("/api/admin/deals", async (c) => {
   const parsed = dealQuerySchema.safeParse(c.req.query());
   if (!parsed.success) return c.json({ error: "Invalid deal filters." }, 400);
@@ -705,33 +815,7 @@ routes.get("/api/admin/deals", async (c) => {
 
     const rows = await db
       .select({
-        id: deals.id,
-        offerId: deals.offerId,
-        farmerUserId: user.id,
-        farmerPhoneNumber: user.phoneNumber,
-        farmerName: farmerProfile.aadhaarName,
-        farmerVillage: farmerProfile.village,
-        farmerMandal: farmerProfile.mandal,
-        farmerFarmSizeAcres: farmerProfile.farmSizeAcres,
-        farmerCocoaTreeCount: farmerProfile.cocoaTreeCount,
-        offeredPricePerKg: deals.offeredPricePerKg,
-        quantityKg: deals.quantityKg,
-        moisturePercent: deals.moisturePercent,
-        beanCountPer100g: deals.beanCountPer100g,
-        readyOn: deals.readyOn,
-        pickupLocation: deals.pickupLocation,
-        pickupScheduledOn: deals.pickupScheduledOn,
-        collectedOn: deals.collectedOn,
-        collectedWeightKg: deals.collectedWeightKg,
-        acceptedWeightKg: deals.acceptedWeightKg,
-        inspectionNotes: deals.inspectionNotes,
-        inspectedAt: deals.inspectedAt,
-        // Which account the admin pays into; the full number is revealed separately.
-        bankDetailId: deals.bankDetailId,
-        bankAccountLabel: farmerBankDetails.label,
-        bankAccountLast4: farmerBankDetails.accountNumberLast4,
-        status: deals.status,
-        acceptedAt: deals.acceptedAt,
+        ...adminDealSelect,
         // Every matching deal, counted before the limit applies.
         matchingTotal: sql<number>`count(*) over()`.mapWith(Number),
       })
@@ -744,10 +828,12 @@ routes.get("/api/admin/deals", async (c) => {
       .limit(limit)
       .offset(offset);
 
-    // Every deal per stage regardless of search, for the tabs, and pickups due for the Today page.
+    // Every deal per stage regardless of search, for the views, and pickups due for the Today page.
     const { awaiting_collection: awaitingCollection } = dealStageConditions;
     const [{ pickupsOverdue, pickupsToday, ...counts }] = await db
       .select({
+        active: countDealsWhere(dealStageConditions.active),
+        prep: countDealsWhere(dealStageConditions.prep),
         needs_location: countDealsWhere(dealStageConditions.needs_location),
         to_schedule: countDealsWhere(dealStageConditions.to_schedule),
         awaiting_collection: countDealsWhere(dealStageConditions.awaiting_collection),
@@ -756,46 +842,19 @@ routes.get("/api/admin/deals", async (c) => {
         awaiting_payment: countDealsWhere(dealStageConditions.awaiting_payment),
         completed: countDealsWhere(dealStageConditions.completed),
         cancelled: countDealsWhere(dealStageConditions.cancelled),
+        closed: countDealsWhere(dealStageConditions.closed),
         all: count(),
         pickupsOverdue: countDealsWhere(and(awaitingCollection, lt(deals.pickupScheduledOn, businessDate))),
         pickupsToday: countDealsWhere(and(awaitingCollection, eq(deals.pickupScheduledOn, businessDate))),
       })
       .from(deals);
 
-    // Every payment on the listed deals, voided ones included so the admin sees the full trail.
-    const dealIds = rows.map((row) => row.id);
-    const [paidTotals, paymentRows] = await Promise.all([
-      paidTotalsByDeal(db, dealIds),
-      dealIds.length === 0
-        ? Promise.resolve([])
-        : db
-            .select({
-              id: dealPayments.id,
-              dealId: dealPayments.dealId,
-              amount: dealPayments.amount,
-              paidOn: dealPayments.paidOn,
-              method: dealPayments.method,
-              reference: dealPayments.reference,
-              note: dealPayments.note,
-              recordedAt: dealPayments.recordedAt,
-              voidedAt: dealPayments.voidedAt,
-              voidReason: dealPayments.voidReason,
-            })
-            .from(dealPayments)
-            .where(inArray(dealPayments.dealId, dealIds))
-            .orderBy(desc(dealPayments.paidOn), desc(dealPayments.recordedAt)),
-    ]);
-    const paymentsByDeal = new Map<string, Omit<(typeof paymentRows)[number], "dealId">[]>();
-    for (const { dealId, ...payment } of paymentRows) {
-      let list = paymentsByDeal.get(dealId);
-      if (!list) {
-        list = [];
-        paymentsByDeal.set(dealId, list);
-      }
-      list.push(payment);
-    }
-
     const total = rows[0]?.matchingTotal ?? 0;
+    const dealItems = await attachDealPayments(
+      db,
+      c.env,
+      rows.map(({ matchingTotal: _matchingTotal, ...deal }) => deal),
+    );
 
     return c.json({
       limit,
@@ -806,22 +865,31 @@ routes.get("/api/admin/deals", async (c) => {
       pickupsDue: { overdue: pickupsOverdue, today: pickupsToday },
       // Lets the admin page mark overdue pickups by India's date, not the computer's.
       businessDate,
-      deals: rows.map(({ matchingTotal, ...deal }) => ({
-        ...deal,
-        stage: dealStage(deal),
-        quantityQuintals: kilogramsToQuintals(deal.quantityKg),
-        collectedWeightQuintals: deal.collectedWeightKg
-          ? kilogramsToQuintals(deal.collectedWeightKg)
-          : null,
-        acceptedWeightQuintals: deal.acceptedWeightKg
-          ? kilogramsToQuintals(deal.acceptedWeightKg)
-          : null,
-        ...paymentSummary(deal, paidTotals.get(deal.id)),
-        payments: paymentsByDeal.get(deal.id) ?? [],
-      })),
+      deals: dealItems,
     });
   });
 });
+
+routes.get("/api/admin/deals/:dealId", (c) =>
+  withVerifiedActor(c, ["admin"], async (db) => {
+    const dealId = z.string().uuid().safeParse(c.req.param("dealId"));
+    if (!dealId.success) return c.json({ error: "Invalid deal ID." }, 400);
+
+    const rows = await db
+      .select(adminDealSelect)
+      .from(deals)
+      .innerJoin(farmerProfile, eq(deals.farmerId, farmerProfile.id))
+      .innerJoin(user, eq(farmerProfile.authUserId, user.id))
+      .leftJoin(farmerBankDetails, eq(farmerBankDetails.id, deals.bankDetailId))
+      .where(eq(deals.id, dealId.data))
+      .limit(1);
+
+    if (rows.length === 0) return c.json({ error: "Deal not found." }, 404);
+    const [deal] = await attachDealPayments(db, c.env, rows);
+
+    return c.json({ businessDate: getBusinessDate(), deal });
+  }),
+);
 
 routes.post("/api/admin/deals/:dealId/pickup-date", async (c) => {
   const dealId = z.string().uuid().safeParse(c.req.param("dealId"));
@@ -1560,6 +1628,7 @@ routes.get("/api/admin/dispatch", async (c) => {
         farmerUserId: user.id,
         farmerName: farmerProfile.aadhaarName,
         farmerPhoneNumber: user.phoneNumber,
+        farmerImage: user.image,
         farmerVillage: farmerProfile.village,
         farmerMandal: farmerProfile.mandal,
         pickupScheduledOn: deals.pickupScheduledOn,
@@ -1581,8 +1650,9 @@ routes.get("/api/admin/dispatch", async (c) => {
       )
       .limit(200);
 
-    const stops = rows.map((row) => ({
+    const stops = rows.map(({ farmerImage, ...row }) => ({
       ...row,
+      farmerAvatarUrl: resolveAvatarUrl(c.env, farmerImage),
       quantityQuintals: kilogramsToQuintals(row.quantityKg),
       isOverdue: Boolean(row.pickupScheduledOn && row.pickupScheduledOn < businessDate),
       isToday: row.pickupScheduledOn === businessDate,

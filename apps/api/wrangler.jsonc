@@ -12,6 +12,12 @@
 			"id": "1abb5a1d6f024da795ac5a7300268cc0"
 		}
 	],
+	"r2_buckets": [
+		{
+			"binding": "AVATARS",
+			"bucket_name": "farmbridge-avatars"
+		}
+	],
 	"secrets": {
 		"required": ["BETTER_AUTH_SECRET", "ADMIN_PHONE_NUMBER", "BANK_DETAILS_ENCRYPTION_KEY"]
 	},

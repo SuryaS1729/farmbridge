@@ -22,6 +22,9 @@ function ToastList() {
             <CheckCircleIcon weight="fill" className="size-5 shrink-0 text-primary" aria-hidden />
           )}
           <Toast.Title className="flex-1 text-sm font-medium" />
+          {toast.actionProps ? (
+            <Toast.Action render={<Button variant="outline" size="xs" className="shrink-0" />} />
+          ) : null}
           <Toast.Close aria-label="Dismiss" render={<Button variant="ghost" size="icon-sm" />}>
             <XIcon aria-hidden />
           </Toast.Close>

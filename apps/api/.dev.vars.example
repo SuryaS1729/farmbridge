@@ -4,3 +4,7 @@ ADMIN_PHONE_NUMBER=+91XXXXXXXXXX
 # 32 random bytes, base64. Generate with: openssl rand -base64 32
 # Losing this key makes saved bank account numbers unreadable.
 BANK_DETAILS_ENCRYPTION_KEY=
+
+# Optional: public custom domain for the farmbridge-avatars R2 bucket in production
+# (e.g. https://media.farmbridge.in). Leave unset locally to serve photos via /api/media/...
+R2_PUBLIC_URL=

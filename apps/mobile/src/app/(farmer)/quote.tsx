@@ -674,8 +674,8 @@ export default function QuoteScreen() {
     if (!checkAll()) return;
     const newBankDetails = usingNewBank ? toBankAccountInput(newBank, branch) : null;
     const input: QuoteInput = {
-      offeredPricePerKg: fields.offeredPricePerKg,
-      quantity: fields.quantity,
+      offeredPricePerKg: fields.offeredPricePerKg.trim(),
+      quantity: fields.quantity.trim(),
       quantityUnit,
       moisturePercent: Number(fields.moisturePercent),
       beanCountPer100g: Number(fields.beanCountPer100g),
@@ -762,7 +762,7 @@ export default function QuoteScreen() {
         {submitted ? null : <View style={styles.header}>
           {inForm && step !== REVIEW && !revising ? (
             <StepProgress step={step} total={STEP_TITLES.length} fraction={stepFraction} />
-          ) : (
+          ) : step === REVIEW ? null : (
             <ThemedText type="label" themeColor="textSecondary">
               {revisingId ? "SELL COCOA · CHANGE QUOTE" : "SELL COCOA"}
             </ThemedText>
@@ -1072,63 +1072,56 @@ export default function QuoteScreen() {
                 </View>
               </Card>
             ) : (
-              <Card style={styles.formCard}>
-                <View style={[styles.totalBox, { backgroundColor: theme.accentSoft }]}>
-                  <ThemedText type="label" themeColor="textSecondary">
-                    ESTIMATED VALUE
-                  </ThemedText>
-                  <ThemedText type="figure">{formatRupees(estimatedTotal)}</ThemedText>
-                  <ThemedText type="small" themeColor="textSecondary">
-                    {estimateWorking}
-                  </ThemedText>
-                  <ThemedText type="small" themeColor="textSecondary">
-                    You are paid for the weight measured at pickup, so the final amount may differ.
-                  </ThemedText>
+              <View style={styles.reviewWrap}>
+                <Card style={styles.formCard}>
+                  <View style={[styles.totalBox, { backgroundColor: theme.accentSoft }]}>
+                    <ThemedText type="label" themeColor="textSecondary">
+                      ESTIMATED VALUE
+                    </ThemedText>
+                    <ThemedText type="price">{formatRupees(estimatedTotal)}</ThemedText>
+                    <ThemedText type="smallBold">
+                      {formatAmount(quantityKg)} kg × ₹{fields.offeredPricePerKg.trim()}/kg
+                    </ThemedText>
+                    <ThemedText type="small" themeColor="textSecondary">
+                      Final payout uses pickup weight.
+                    </ThemedText>
+                  </View>
+                  <ReviewSection title="COCOA" onChange={() => showStep(0, true)}>
+                    <ReviewRow label="Quantity" value={`${formatAmount(quantityKg)} kg`} />
+                    <ReviewRow label="Price" value={`₹${fields.offeredPricePerKg.trim()} / kg`} />
+                  </ReviewSection>
+                  <ReviewSection title="QUALITY" onChange={() => showStep(1, true)}>
+                    <ReviewRow label="Moisture" value={`${fields.moisturePercent}%`} />
+                    <ReviewRow label="Bean count" value={`${fields.beanCountPer100g} / 100 g`} />
+                  </ReviewSection>
+                  <ReviewSection title="PICKUP" onChange={() => showStep(2, true)}>
+                    <ReviewRow label="Ready on" value={fields.readyOn ? formatDateForIndia(fields.readyOn) : ""} />
+                    <ReviewRow label="Address" value={pickupSummary} />
+                    {usingNewAddress ? (
+                      <ThemedText type="small" themeColor="textSecondary">
+                        Saved for next time.
+                      </ThemedText>
+                    ) : null}
+                  </ReviewSection>
+                  <ReviewSection title="PAYOUT" onChange={() => showStep(3, true)}>
+                    <ReviewRow label="Account" value={bankSummary} />
+                    {usingNewBank ? (
+                      <ThemedText type="small" themeColor="textSecondary">
+                        Saved for next time.
+                      </ThemedText>
+                    ) : null}
+                  </ReviewSection>
+                </Card>
+                <View style={styles.actions}>
+                  <FormError message={error} />
+                  <Button
+                    label={revisingId ? "Save changes" : "Submit quote"}
+                    onPress={confirmSubmission}
+                    loading={submitting}
+                    disabled={Boolean(revisingId && !dirty)}
+                  />
                 </View>
-                <ReviewSection title="YOUR COCOA" onChange={() => showStep(0, true)}>
-                  <ReviewRow
-                    label="Quantity"
-                    value={
-                      quantityUnit === "quintal" ? `${quantityLabel} (${formatAmount(quantityKg)} kg)` : quantityLabel
-                    }
-                  />
-                  <ReviewRow
-                    label="Your price"
-                    value={
-                      quantityUnit === "quintal" && hasPrice
-                        ? `₹${fields.offeredPricePerKg} per kg (${pricePerQuintal} per quintal)`
-                        : `₹${fields.offeredPricePerKg} per kg`
-                    }
-                  />
-                </ReviewSection>
-                <ReviewSection title="BEAN QUALITY" onChange={() => showStep(1, true)}>
-                  <ReviewRow label="Moisture" value={`${fields.moisturePercent}%`} />
-                  <ReviewRow label="Bean count" value={`${fields.beanCountPer100g} per 100 g`} />
-                </ReviewSection>
-                <ReviewSection title="PICKUP" onChange={() => showStep(2, true)}>
-                  <ReviewRow label="Ready on" value={fields.readyOn ? formatDateForIndia(fields.readyOn) : ""} />
-                  <ReviewRow label="Address" value={pickupSummary} />
-                  {usingNewAddress ? (
-                    <ThemedText type="small" themeColor="textSecondary">
-                      We&apos;ll save this address for next time.
-                    </ThemedText>
-                  ) : null}
-                </ReviewSection>
-                <ReviewSection title="PAYMENT" onChange={() => showStep(3, true)}>
-                  <ReviewRow label="Paid into" value={bankSummary} />
-                  {usingNewBank ? (
-                    <ThemedText type="small" themeColor="textSecondary">
-                      We&apos;ll save this account for next time.
-                    </ThemedText>
-                  ) : null}
-                </ReviewSection>
-                <FormError message={error} />
-                <Button
-                  label={revisingId ? "Save changes" : "Submit quote"}
-                  onPress={confirmSubmission}
-                  loading={submitting}
-                />
-              </Card>
+              </View>
             )}
           </Animated.View>
         )}
@@ -1211,6 +1204,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: Radius.control,
   },
+  reviewWrap: { gap: Space.four },
   reviewSection: {
     gap: Space.one,
     paddingTop: Space.three,

@@ -3,6 +3,7 @@ import { keepPreviousData, queryOptions, useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
 
+import { FarmerAvatar } from '@/components/farmer-avatar'
 import { RefreshStatus } from '@/components/refresh-status'
 import { SearchBox } from '@/components/search-box'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -32,6 +33,7 @@ import { toastSuccess } from '@/lib/toast'
 type AdminFarmer = {
   userId: string
   phoneNumber: string | null
+  avatarUrl: string | null
   signedUpAt: string
   aadhaarName: string | null
   village: string | null
@@ -232,21 +234,30 @@ export function FarmersPage() {
                   {farmers.map((farmer) => (
                     <TableRow key={farmer.userId}>
                       <TableCell>
-                        <Link
-                          to="/farmers/$farmerId"
-                          params={{ farmerId: farmer.userId }}
-                          className="font-medium underline-offset-4 hover:underline"
-                        >
-                          {farmer.aadhaarName ?? farmer.phoneNumber ?? 'Unknown farmer'}
-                        </Link>
-                        {farmer.aadhaarName && farmer.phoneNumber ? (
-                          <span className="block text-xs text-muted-foreground tabular-nums">
-                            {farmer.phoneNumber}
-                          </span>
-                        ) : null}
-                        {!farmer.onboardedAt ? (
-                          <Badge variant="secondary" className="mt-1">Details missing</Badge>
-                        ) : null}
+                        <div className="flex items-center gap-3">
+                          <FarmerAvatar
+                            avatarUrl={farmer.avatarUrl}
+                            name={farmer.aadhaarName}
+                            size="sm"
+                          />
+                          <div>
+                            <Link
+                              to="/farmers/$farmerId"
+                              params={{ farmerId: farmer.userId }}
+                              className="font-medium underline-offset-4 hover:underline"
+                            >
+                              {farmer.aadhaarName ?? farmer.phoneNumber ?? 'Unknown farmer'}
+                            </Link>
+                            {farmer.aadhaarName && farmer.phoneNumber ? (
+                              <span className="block text-xs text-muted-foreground tabular-nums">
+                                {farmer.phoneNumber}
+                              </span>
+                            ) : null}
+                            {!farmer.onboardedAt ? (
+                              <Badge variant="secondary" className="mt-1">Details missing</Badge>
+                            ) : null}
+                          </div>
+                        </div>
                       </TableCell>
                       <TableCell>
                         {farmer.village || farmer.mandal ? (

@@ -10,6 +10,7 @@ import { buildOpenApiDocument } from "./openapi/document";
 import adminRoutes from "./routes/admin";
 import bankDetailRoutes from "./routes/bank-details";
 import farmerRoutes from "./routes/farmer";
+import mediaRoutes from "./routes/media";
 import offerRoutes from "./routes/offers";
 import priceRoutes from "./routes/prices";
 
@@ -27,7 +28,14 @@ function getAllowedOrigins(env: CloudflareBindings): string[] {
 
 const app = new OpenAPIHono<{ Bindings: CloudflareBindings }>();
 
-app.use("*", secureHeaders());
+const defaultSecureHeaders = secureHeaders();
+const mediaSecureHeaders = secureHeaders({ crossOriginResourcePolicy: "cross-origin" });
+
+app.use("*", (c, next) =>
+  c.req.path.startsWith("/api/media/")
+    ? mediaSecureHeaders(c, next)
+    : defaultSecureHeaders(c, next),
+);
 
 app.use(
   "/api/*",
@@ -76,6 +84,7 @@ app.route("/", priceRoutes);
 app.route("/", offerRoutes);
 app.route("/", adminRoutes);
 app.route("/", farmerRoutes);
+app.route("/", mediaRoutes);
 app.route("/", bankDetailRoutes);
 
 app.get("/", (c) => c.json({ service: "farmbridge-api", ok: true }));

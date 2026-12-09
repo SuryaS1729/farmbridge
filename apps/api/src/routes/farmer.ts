@@ -3,11 +3,19 @@ import { and, asc, desc, eq, sql } from "drizzle-orm";
 
 import { farmerAddresses, farmerProfile, user } from "../db/schema";
 import {
+  AVATAR_MAX_BYTES,
+  buildAvatarKey,
+  detectImageType,
+  extractAvatarKey,
+  resolveAvatarUrl,
+} from "../lib/avatars";
+import {
   addressColumns,
   createFarmerAddress,
   ensureFarmerProfileId,
   promoteNewestAddress,
 } from "../lib/farmer-addresses";
+import { rateLimit } from "../lib/rate-limit";
 import { withVerifiedActor } from "../lib/with-verified-actor";
 import {
   createAddressSchema,
@@ -79,7 +87,11 @@ const getProfileRoute = createRoute({
   responses: {
     200: jsonResponse(
       "The profile, or null before onboarding.",
-      z.object({ profile: orNull(farmerProfileSchema), onboarded: z.boolean() }),
+      z.object({
+        profile: orNull(farmerProfileSchema),
+        avatarUrl: z.string().nullable(),
+        onboarded: z.boolean(),
+      }),
     ),
     ...verifiedActorErrors,
   },
@@ -87,14 +99,31 @@ const getProfileRoute = createRoute({
 
 routes.openapi(getProfileRoute, (c) =>
   withVerifiedActor(c, ["farmer"], async (db, actor) => {
-    const [profile] = await db
-      .select(profileColumns)
-      .from(farmerProfile)
-      .where(eq(farmerProfile.authUserId, actor.id))
+    const [row] = await db
+      .select({
+        profileId: farmerProfile.id,
+        image: user.image,
+        ...profileColumns,
+      })
+      .from(user)
+      .leftJoin(farmerProfile, eq(farmerProfile.authUserId, user.id))
+      .where(eq(user.id, actor.id))
       .limit(1);
 
+    const profile = row?.profileId
+      ? {
+          aadhaarName: row.aadhaarName,
+          village: row.village,
+          mandal: row.mandal,
+          farmSizeAcres: row.farmSizeAcres,
+          cocoaTreeCount: row.cocoaTreeCount,
+          onboardedAt: row.onboardedAt,
+        }
+      : null;
+
     return c.json({
-      profile: profile ?? null,
+      profile,
+      avatarUrl: resolveAvatarUrl(c.env, row?.image),
       onboarded: Boolean(profile?.onboardedAt),
     }, 200);
   }),
@@ -110,7 +139,11 @@ const saveProfileRoute = createRoute({
   responses: {
     200: jsonResponse(
       "The saved profile.",
-      z.object({ profile: farmerProfileSchema, onboarded: z.boolean() }),
+      z.object({
+        profile: farmerProfileSchema,
+        avatarUrl: z.string().nullable(),
+        onboarded: z.boolean(),
+      }),
     ),
     400: errorResponse("Invalid farm details."),
     ...verifiedActorErrors,
@@ -124,8 +157,8 @@ routes.openapi(
     const details = c.req.valid("json");
     const now = new Date();
 
-    const profile = await db.transaction(async (tx) => {
-      const [saved] = await tx
+    const { saved, image } = await db.transaction(async (tx) => {
+      const [profileRow] = await tx
         .insert(farmerProfile)
         .values({ authUserId: actor.id, ...details, onboardedAt: now })
         .onConflictDoUpdate({
@@ -140,17 +173,149 @@ routes.openapi(
         .returning(profileColumns);
 
       // Replace the phone-number placeholder name set at sign-up.
-      await tx
+      const [updatedUser] = await tx
         .update(user)
         .set({ name: details.aadhaarName })
-        .where(eq(user.id, actor.id));
+        .where(eq(user.id, actor.id))
+        .returning({ image: user.image });
 
-      return saved;
+      return { saved: profileRow, image: updatedUser?.image ?? null };
     });
 
-    return c.json({ profile, onboarded: true }, 200);
+    return c.json(
+      { profile: saved, avatarUrl: resolveAvatarUrl(c.env, image), onboarded: true },
+      200,
+    );
   }),
   validationHook(),
+);
+
+// ---------- Profile photo (Cloudflare R2) ----------
+
+const uploadAvatarRoute = createRoute({
+  method: "post",
+  path: "/api/farmer/avatar",
+  tags: ["Farmer"],
+  summary: "Upload or replace the farmer's profile photo",
+  description: "Accepts a multipart form with a JPEG, PNG, or WebP image (up to 5 MB) and stores it in Cloudflare R2.",
+  request: {
+    body: {
+      required: true,
+      content: {
+        "multipart/form-data": {
+          schema: z.object({
+            file: z.any().openapi({ type: "string", format: "binary" }),
+          }),
+        },
+      },
+    },
+  },
+  responses: {
+    200: jsonResponse("The stored photo URL.", z.object({ avatarUrl: z.string() })),
+    400: errorResponse("Missing, unsupported, or oversized image."),
+    429: errorResponse("Too many upload attempts."),
+    ...verifiedActorErrors,
+  },
+});
+
+const deleteAvatarRoute = createRoute({
+  method: "delete",
+  path: "/api/farmer/avatar",
+  tags: ["Farmer"],
+  summary: "Remove the farmer's profile photo",
+  responses: {
+    200: jsonResponse("The photo was removed.", z.object({ avatarUrl: z.null() })),
+    ...verifiedActorErrors,
+  },
+});
+
+routes.use(
+  "/api/farmer/avatar",
+  rateLimit({ keyPrefix: "farmer-avatar", maxRequests: 20, windowMs: 60_000 }),
+);
+
+routes.openapi(
+  uploadAvatarRoute,
+  (c) =>
+  withVerifiedActor(c, ["farmer"], async (db, actor) => {
+    const { file } = c.req.valid("form");
+    if (!file || typeof file === "string" || typeof (file as Blob).arrayBuffer !== "function") {
+      return c.json({ error: "Choose a photo to upload." }, 400);
+    }
+    const blob = file as Blob;
+
+    if (blob.size === 0) {
+      return c.json({ error: "The photo file is empty." }, 400);
+    }
+    if (blob.size > AVATAR_MAX_BYTES) {
+      return c.json({ error: "Photo must be 5 MB or smaller." }, 400);
+    }
+
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    if (bytes.byteLength === 0 || bytes.byteLength > AVATAR_MAX_BYTES) {
+      return c.json({ error: "Photo must be 5 MB or smaller." }, 400);
+    }
+
+    const imageType = detectImageType(bytes);
+    if (!imageType) {
+      return c.json({ error: "Upload a JPEG, PNG, or WebP photo." }, 400);
+    }
+
+    const [currentUser] = await db
+      .select({ image: user.image })
+      .from(user)
+      .where(eq(user.id, actor.id))
+      .limit(1);
+    const previousKey = extractAvatarKey(currentUser?.image);
+
+    const key = buildAvatarKey(actor.id, imageType.ext);
+    await c.env.AVATARS.put(key, bytes, {
+      httpMetadata: {
+        contentType: imageType.contentType,
+        cacheControl: "public, max-age=31536000, immutable",
+      },
+      customMetadata: {
+        userId: actor.id,
+      },
+    });
+
+    try {
+      await db.update(user).set({ image: key }).where(eq(user.id, actor.id));
+    } catch (error) {
+      await c.env.AVATARS.delete(key).catch(() => undefined);
+      throw error;
+    }
+
+    if (previousKey && previousKey !== key) {
+      await c.env.AVATARS.delete(previousKey).catch((err) => {
+        console.warn("Could not delete replaced avatar from R2", err);
+      });
+    }
+
+    return c.json({ avatarUrl: resolveAvatarUrl(c.env, key)! }, 200);
+  }),
+  validationHook({ message: "Send the photo as multipart form data.", fields: false }),
+);
+
+routes.openapi(deleteAvatarRoute, (c) =>
+  withVerifiedActor(c, ["farmer"], async (db, actor) => {
+    const [currentUser] = await db
+      .select({ image: user.image })
+      .from(user)
+      .where(eq(user.id, actor.id))
+      .limit(1);
+    const previousKey = extractAvatarKey(currentUser?.image);
+
+    await db.update(user).set({ image: null }).where(eq(user.id, actor.id));
+
+    if (previousKey) {
+      await c.env.AVATARS.delete(previousKey).catch((err) => {
+        console.warn("Could not delete avatar from R2", err);
+      });
+    }
+
+    return c.json({ avatarUrl: null }, 200);
+  }),
 );
 
 // ---------- Addresses ----------

@@ -3,6 +3,7 @@ import { keepPreviousData, queryOptions, useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 
+import { FarmerAvatar } from '@/components/farmer-avatar'
 import { RefreshStatus } from '@/components/refresh-status'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -28,6 +29,7 @@ type DispatchStop = {
   farmerUserId: string
   farmerName: string | null
   farmerPhoneNumber: string | null
+  farmerAvatarUrl: string | null
   farmerVillage: string | null
   farmerMandal: string | null
   pickupScheduledOn: string | null
@@ -241,16 +243,25 @@ export function DispatchPage() {
                     {group.stops.map((stop) => (
                       <TableRow key={stop.id}>
                         <TableCell>
-                          <Link
-                            to="/farmers/$farmerId"
-                            params={{ farmerId: stop.farmerUserId }}
-                            className="font-medium underline-offset-4 hover:underline"
-                          >
-                            {stop.farmerName ?? stop.farmerPhoneNumber ?? 'Unknown farmer'}
-                          </Link>
-                          {stop.isOverdue ? (
-                            <Badge variant="destructive" className="ml-2">Overdue</Badge>
-                          ) : null}
+                          <div className="flex items-center gap-2.5">
+                            <FarmerAvatar
+                              avatarUrl={stop.farmerAvatarUrl}
+                              name={stop.farmerName}
+                              size="sm"
+                            />
+                            <div>
+                              <Link
+                                to="/farmers/$farmerId"
+                                params={{ farmerId: stop.farmerUserId }}
+                                className="font-medium underline-offset-4 hover:underline"
+                              >
+                                {stop.farmerName ?? stop.farmerPhoneNumber ?? 'Unknown farmer'}
+                              </Link>
+                              {stop.isOverdue ? (
+                                <Badge variant="destructive" className="ml-2">Overdue</Badge>
+                              ) : null}
+                            </div>
+                          </div>
                         </TableCell>
                         <TableCell>{stop.farmerVillage ?? '—'}</TableCell>
                         <TableCell className="max-w-80 whitespace-pre-wrap">

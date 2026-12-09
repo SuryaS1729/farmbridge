@@ -27,6 +27,7 @@ import {
   type FarmField,
 } from "@/components/farm-details-form";
 import { FormError, hasErrors, useScrollToField, type FieldErrors } from "@/components/form-errors";
+import { ProfilePhotoPicker } from "@/components/profile-photo-picker";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { FORM_KEYBOARD_BOTTOM_OFFSET, FormKeyboardToolbar } from "@/components/ui/form-keyboard-toolbar";
@@ -39,15 +40,21 @@ import { useTheme } from "@/hooks/use-theme";
 import { authClient } from "@/lib/auth-client";
 import { createAddress, type AddressInput } from "@/lib/farmbridge-api";
 import { posthog } from "@/lib/posthog";
-import { actionErrorMessage, addressesQuery, loadState, queryKeys } from "@/lib/queries";
+import { actionErrorMessage, addressesQuery, loadState, profileQuery, queryKeys } from "@/lib/queries";
 
 type OnboardingField = FarmField | "addressLabel" | "addressText";
-type Step = 0 | 1 | 2;
+type Step = 0 | 1 | 2 | 3;
 
-const STEP_TITLES = ["What's your name?", "Where is your farm?", "Your cocoa farm."] as const;
+const STEP_TITLES = [
+  "What's your name?",
+  "Add a profile photo",
+  "Where is your farm?",
+  "Your cocoa farm.",
+] as const;
 /** Which fields each step asks for, so Next checks only those. */
 const STEP_FIELDS: readonly (readonly OnboardingField[])[] = [
   ["aadhaarName"],
+  [],
   ["village", "mandal", "addressLabel", "addressText"],
   ["farmSizeAcres", "cocoaTreeCount"],
 ];
@@ -81,6 +88,11 @@ export default function OnboardingScreen() {
   const [fieldErrors, setFieldErrors] = useState<FieldErrors<OnboardingField>>({});
   // A failed save; field problems are shown under each field instead.
   const [error, setError] = useState<string | null>(null);
+  const [photoUploading, setPhotoUploading] = useState(false);
+
+  // Already cached by the onboarding gate in _layout, so a previously uploaded photo shows up right away.
+  const profileResult = useQuery(profileQuery);
+  const avatarUrl = profileResult.data?.avatarUrl ?? null;
 
   // A farmer who left onboarding after saving an address already has one; don't ask again.
   const addressResult = useQuery(addressesQuery);
@@ -100,7 +112,7 @@ export default function OnboardingScreen() {
     },
   });
   const profileMutation = useSaveFarmDetails();
-  const saving = addressMutation.isPending || profileMutation.isPending;
+  const saving = addressMutation.isPending || profileMutation.isPending || photoUploading;
 
   /** Moves to a step, starting at its top rather than where the last one was scrolled. */
   function showStep(target: Step) {
@@ -154,7 +166,10 @@ export default function OnboardingScreen() {
       if (needsAddress) await addressMutation.mutateAsync(trimAddress(address));
       // Saving the profile marks onboarding done, and the app opens on Home.
       await profileMutation.mutateAsync(values);
-      posthog?.capture("onboarding_completed", { farm_size_acres: Number(values.farmSizeAcres) });
+      posthog?.capture("onboarding_completed", {
+        farm_size_acres: Number(values.farmSizeAcres),
+        has_profile_photo: Boolean(avatarUrl),
+      });
     } catch (saveError) {
       setError(actionErrorMessage(saveError, "Could not save your details. Try again."));
     }
@@ -168,7 +183,7 @@ export default function OnboardingScreen() {
       scrollToFirst(problems);
       return;
     }
-    if (step === 2) {
+    if (step === 3) {
       void finish();
       return;
     }
@@ -213,11 +228,15 @@ export default function OnboardingScreen() {
           </View>
 
           <View style={styles.intro}>
-            <StepProgress step={step} total={3} />
+            <StepProgress step={step} total={4} />
             <ThemedText type="title">{STEP_TITLES[step]}</ThemedText>
             {step === 0 ? (
               <ThemedText themeColor="textSecondary">
-                Welcome to FarmBridge. Three quick questions and you can start selling your cocoa.
+                Welcome to FarmBridge. Four quick steps and you can start selling your cocoa.
+              </ThemedText>
+            ) : step === 1 ? (
+              <ThemedText themeColor="textSecondary">
+                Helps our pickup driver recognise you on collection day.
               </ThemedText>
             ) : null}
           </View>
@@ -256,6 +275,8 @@ export default function OnboardingScreen() {
                   </View>
                 </>
               ) : step === 1 ? (
+                <ProfilePhotoPicker avatarUrl={avatarUrl} onBusyChange={setPhotoUploading} />
+              ) : step === 2 ? (
                 <>
                   <InputField
                     label="VILLAGE"
@@ -355,11 +376,18 @@ export default function OnboardingScreen() {
                 />
               ) : null}
               <Button
-                label={step === 2 ? "Start selling  →" : "Next  →"}
+                label={
+                  step === 3
+                    ? "Start selling  →"
+                    : step === 1 && !avatarUrl
+                      ? "Skip for now  →"
+                      : "Next  →"
+                }
+                variant={step === 1 && !avatarUrl ? "outline" : "accent"}
                 style={styles.nextAction}
                 onPress={next}
                 loading={saving}
-                disabled={step === 1 && addressesLoading}
+                disabled={step === 2 && addressesLoading}
               />
             </View>
             {step === 0 ? (

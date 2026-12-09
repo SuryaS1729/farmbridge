@@ -1,35 +1,23 @@
-import { BankIcon, DotsThreeIcon, DownloadSimpleIcon, PhoneIcon } from '@phosphor-icons/react'
-import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
+import {
+  ArrowRightIcon,
+  BankIcon,
+  DownloadSimpleIcon,
+  KanbanIcon,
+  PhoneIcon,
+  RowsIcon,
+} from '@phosphor-icons/react'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useNavigate, useSearch } from '@tanstack/react-router'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 
-import { DatePicker } from '@/components/date-picker'
-import { DealEventsDialog } from '@/components/deal-events-dialog'
-import { DealPaymentDialog } from '@/components/deal-payment-dialog'
+import { DealWorkspacePanel } from '@/components/deal-workspace-panel'
+import { FarmerAvatar } from '@/components/farmer-avatar'
 import { FarmerCell, farmerLabel } from '@/components/farmer-cell'
-import { InspectionDialog } from '@/components/inspection-dialog'
 import { RefreshStatus } from '@/components/refresh-status'
 import { SearchBox } from '@/components/search-box'
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import {
   Table,
   TableBody,
@@ -38,255 +26,455 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { Textarea } from '@/components/ui/textarea'
-import { apiRequest, getErrorMessage } from '@/lib/api'
+import { getErrorMessage } from '@/lib/api'
 import {
   dealListQueryOptions,
-  dealTabs,
+  isHistoryStage,
+  nextActionLabel,
+  stageLabels,
   workStage,
   type AdminDeal,
   type DealsSearch,
-  type DealTab,
-  type WorkStage,
+  type DealStageFilter,
+  type DealsViewMode,
 } from '@/lib/deals'
-import {
-  convertWeightInput,
-  downloadCsv,
-  formatDateForIndia,
-  formatRupees,
-  formatSubmittedAt,
-  indianDateToIso,
-} from '@/lib/format'
-import { invalidateQueries, queryKeys } from '@/lib/queries'
+import { downloadCsv, formatDateForIndia, formatRupees, formatSubmittedAt } from '@/lib/format'
 import { toastSuccess } from '@/lib/toast'
 
-type CollectionForm = {
-  collectedOn: string
-  quantity: string
-  quantityUnit: 'quintal' | 'kg'
-}
+const VIEW_STORAGE_KEY = 'farmbridge.deals.view'
 
-const stageLabels: Record<WorkStage | 'all', string> = {
-  needs_location: 'Waiting for location',
-  to_schedule: 'To schedule',
-  awaiting_collection: 'Awaiting collection',
-  to_inspect: 'To inspect',
-  awaiting_payment: 'To pay',
-  completed: 'Completed',
-  cancelled: 'Cancelled',
-  closed: 'Closed',
-  all: 'All',
-}
-
-const tabs = dealTabs
-/** Tabs past collection, which show the collected and accepted weight. */
-const afterCollection: readonly DealTab[] = ['to_inspect', 'awaiting_payment', 'completed', 'all']
-/** Tabs that show what is owed and paid. */
-const withPayments: readonly DealTab[] = ['awaiting_payment', 'completed', 'all']
-
-/** Owed and paid for an inspected deal; a dash before inspection. */
-function PaymentCell({ deal }: { deal: AdminDeal }) {
-  if (!deal.payableAmount) return <span className="text-muted-foreground">—</span>
-  if (deal.paymentStatus === 'paid') {
-    return (
-      <>
-        {formatRupees(deal.payableAmount)}
-        <span className="block text-xs font-medium text-primary">Paid in full</span>
-      </>
-    )
+function readPreferredView(): DealsViewMode {
+  try {
+    return window.localStorage.getItem(VIEW_STORAGE_KEY) === 'list' ? 'list' : 'board'
+  } catch {
+    return 'board'
   }
+}
+
+function savePreferredView(view: DealsViewMode) {
+  try {
+    window.localStorage.setItem(VIEW_STORAGE_KEY, view)
+  } catch {
+    // Ignore storage errors in restricted browsing modes.
+  }
+}
+
+type BoardColumnId = 'prep' | 'scheduled' | 'inspect' | 'pay'
+
+const BOARD_COLUMNS: ReadonlyArray<{
+  id: BoardColumnId
+  title: string
+  hint: string
+  empty: string
+}> = [
+  {
+    id: 'prep',
+    title: 'Pickup prep',
+    hint: 'Needs address or date',
+    empty: 'All accepted deals are scheduled.',
+  },
+  {
+    id: 'scheduled',
+    title: 'Scheduled',
+    hint: 'Driver pickup at farm',
+    empty: 'No pickups waiting for collection.',
+  },
+  {
+    id: 'inspect',
+    title: 'To inspect',
+    hint: 'Collected · heading to godown',
+    empty: 'No collections waiting for inspection.',
+  },
+  {
+    id: 'pay',
+    title: 'To pay',
+    hint: 'Inspected · awaiting payout',
+    empty: 'No farmers waiting to be paid.',
+  },
+]
+
+const ACTIVE_LIST_FILTERS: ReadonlyArray<{ stage: DealStageFilter; label: string }> = [
+  { stage: 'active', label: 'All active' },
+  { stage: 'prep', label: 'Pickup prep' },
+  { stage: 'awaiting_collection', label: 'Scheduled' },
+  { stage: 'to_inspect', label: 'To inspect' },
+  { stage: 'awaiting_payment', label: 'To pay' },
+]
+
+const HISTORY_FILTERS: ReadonlyArray<{ stage: DealStageFilter; label: string }> = [
+  { stage: 'closed', label: 'All history' },
+  { stage: 'completed', label: 'Completed' },
+  { stage: 'cancelled', label: 'Cancelled' },
+]
+
+const PROGRESS_LABELS = ['Location', 'Pickup', 'Collect', 'Inspect', 'Pay'] as const
+
+function completedStepCount(deal: AdminDeal): number {
+  if (deal.status === 'completed' || deal.paymentStatus === 'paid') return 5
+  if (deal.acceptedWeightKg) return 4
+  if (deal.collectedOn) return 3
+  if (deal.pickupScheduledOn) return 2
+  if (deal.pickupLocation) return 1
+  return 0
+}
+
+/** Compact 5-segment progress bar for the unified list view. */
+function DealProgress({ deal }: { deal: AdminDeal }) {
+  const stage = workStage(deal)
+  const done = completedStepCount(deal)
+  const cancelled = stage === 'cancelled'
+
   return (
-    <>
-      <span className="font-medium">{formatRupees(deal.outstandingAmount ?? deal.payableAmount)}</span> to pay
-      <span className="block text-xs text-muted-foreground">
-        {deal.paymentStatus === 'part_paid'
-          ? `${formatRupees(deal.paidAmount)} of ${formatRupees(deal.payableAmount)} paid`
-          : `of ${formatRupees(deal.payableAmount)}, nothing paid yet`}
-      </span>
-    </>
+    <div className="grid gap-1.5">
+      <div className="flex items-center gap-1" aria-label={`${done} of 5 steps complete`}>
+        {PROGRESS_LABELS.map((label, idx) => {
+          const filled = idx < done
+          const isCurrent = !cancelled && idx === done && deal.status === 'open'
+          return (
+            <span
+              key={label}
+              title={label}
+              className={`h-1.5 w-6 rounded-full ${
+                filled
+                  ? 'bg-primary'
+                  : isCurrent
+                    ? stage === 'needs_location'
+                      ? 'bg-destructive/50'
+                      : 'bg-foreground/35'
+                    : 'bg-muted'
+              }`}
+            />
+          )
+        })}
+      </div>
+      <div className="flex items-center gap-1.5">
+        <Badge
+          variant={
+            stage === 'completed'
+              ? 'default'
+              : stage === 'cancelled' || stage === 'needs_location'
+                ? 'destructive'
+                : 'secondary'
+          }
+          className="text-[11px]"
+        >
+          {stageLabels[stage]}
+        </Badge>
+      </div>
+    </div>
   )
 }
 
-const emptyMessages: Record<DealTab, string> = {
-  needs_location: 'Every open deal has a pickup location.',
-  to_schedule: 'No pickups to schedule.',
-  awaiting_collection: 'No pickups are waiting to be collected.',
-  to_inspect: 'No collections are waiting for inspection.',
-  awaiting_payment: 'No farmers are waiting to be paid.',
-  completed: 'No deals have been fully paid yet.',
-  cancelled: 'No deals have been cancelled.',
-  all: 'No deals have been created yet.',
-}
-
-/** The pickup date, flagged when it needs attention. Dates are ISO, so they compare as strings. */
-function PickupCell({ deal, today }: { deal: AdminDeal; today: string }) {
-  const waiting = deal.stage === 'awaiting_collection'
-  if (!deal.pickupScheduledOn) {
-    return (
-      <>
-        <span className="text-muted-foreground">Not scheduled</span>
-        <span className="block text-xs text-muted-foreground">
-          {deal.readyOn <= today ? 'Ready since' : 'Ready on'} {formatDateForIndia(deal.readyOn)}
-        </span>
-      </>
-    )
+function boardColumnFor(deal: AdminDeal): BoardColumnId | null {
+  const stage = workStage(deal)
+  switch (stage) {
+    case 'needs_location':
+    case 'to_schedule':
+      return 'prep'
+    case 'awaiting_collection':
+      return 'scheduled'
+    case 'to_inspect':
+      return 'inspect'
+    case 'awaiting_payment':
+      return 'pay'
+    default:
+      return null
   }
-  return (
-    <>
-      {formatDateForIndia(deal.pickupScheduledOn)}
-      {waiting && deal.pickupScheduledOn < today ? (
-        <span className="block text-xs font-medium text-destructive">Overdue</span>
-      ) : waiting && deal.pickupScheduledOn === today ? (
-        <span className="block text-xs font-medium text-primary">Today</span>
-      ) : null}
-    </>
-  )
 }
 
-type DealActionsProps = {
+function DealBoardCard({
+  deal,
+  today,
+  onOpen,
+}: {
   deal: AdminDeal
-  onSchedule: (deal: AdminDeal) => void
-  onCollect: (deal: AdminDeal) => void
-  onInspect: (deal: AdminDeal) => void
-  onPay: (deal: AdminDeal) => void
-  onCancel: (deal: AdminDeal) => void
-  onViewHistory: (deal: AdminDeal) => void
-}
+  today: string
+  onOpen: (dealId: string) => void
+}) {
+  const stage = workStage(deal)
+  const place = [deal.farmerVillage, deal.farmerMandal].filter(Boolean).join(', ')
+  const isOverdue =
+    stage === 'awaiting_collection' && deal.pickupScheduledOn && deal.pickupScheduledOn < today
+  const isToday =
+    stage === 'awaiting_collection' && deal.pickupScheduledOn && deal.pickupScheduledOn === today
 
-/** One main button for the deal's next step; the less common action sits in the menu. */
-function DealActions({ deal, onSchedule, onCollect, onInspect, onPay, onCancel, onViewHistory }: DealActionsProps) {
-  const paid = deal.paymentStatus === 'part_paid' || deal.paymentStatus === 'paid'
-  const canCancel = deal.status === 'open' && !paid
+  return (
+    <article
+      role="button"
+      tabIndex={0}
+      onClick={(event) => {
+        if ((event.target as Element).closest('a, button')) return
+        onOpen(deal.id)
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault()
+          onOpen(deal.id)
+        }
+      }}
+      className="group grid min-w-0 cursor-pointer gap-2.5 border bg-card p-3.5 text-left transition-colors hover:border-foreground/30 hover:bg-muted/30 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+    >
+      <div className="flex min-w-0 items-start justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <FarmerAvatar avatarUrl={deal.farmerAvatarUrl} name={deal.farmerName} size="sm" />
+          <div className="min-w-0">
+            <p className="truncate font-medium">{farmerLabel(deal, 'Unknown farmer')}</p>
+            <p className="truncate text-xs text-muted-foreground">{place || 'Village not provided'}</p>
+          </div>
+        </div>
+        {isOverdue ? (
+          <Badge variant="destructive" className="shrink-0">
+            Overdue
+          </Badge>
+        ) : isToday ? (
+          <Badge className="shrink-0">Today</Badge>
+        ) : stage === 'needs_location' ? (
+          <Badge variant="outline" className="shrink-0 text-destructive border-destructive/40">
+            Needs address
+          </Badge>
+        ) : stage === 'awaiting_payment' && deal.paymentStatus === 'part_paid' ? (
+          <Badge variant="secondary" className="shrink-0">
+            Part paid
+          </Badge>
+        ) : null}
+      </div>
 
-  if (deal.stage === 'needs_location') {
-    // A link, not a button: the farmer adds the location in the app, so the next step is to ask them.
-    return (
-      <div className="flex items-center justify-end gap-1">
-        {deal.farmerPhoneNumber ? (
-          <a href={`tel:${deal.farmerPhoneNumber}`} className={buttonVariants({ size: 'sm', variant: 'outline' })}>
+      <p className="text-xs text-muted-foreground tabular-nums">
+        <span className="font-medium text-foreground">{deal.quantityQuintals} qtl</span> · ₹
+        {deal.offeredPricePerKg}/kg
+      </p>
+
+      {/* Stage-specific operational signal */}
+      <div className="min-w-0 border-t pt-2 text-xs tabular-nums">
+        {stage === 'needs_location' ? (
+          <p className="text-muted-foreground">
+            Waiting on farmer to add pickup location · Ready {formatDateForIndia(deal.readyOn)}
+          </p>
+        ) : stage === 'to_schedule' ? (
+          <div className="grid min-w-0 gap-0.5">
+            <p className="truncate text-foreground">{deal.pickupLocation}</p>
+            <p className="text-muted-foreground">
+              {deal.readyOn <= today ? 'Ready since' : 'Ready on'} {formatDateForIndia(deal.readyOn)}
+            </p>
+          </div>
+        ) : stage === 'awaiting_collection' ? (
+          <div className="grid min-w-0 gap-0.5">
+            <p className="font-medium text-foreground">
+              Pickup {deal.pickupScheduledOn ? formatDateForIndia(deal.pickupScheduledOn) : '—'}
+            </p>
+            {deal.pickupLocation ? (
+              <p className="truncate text-muted-foreground">{deal.pickupLocation}</p>
+            ) : null}
+          </div>
+        ) : stage === 'to_inspect' ? (
+          <div className="grid gap-0.5">
+            <p className="font-medium text-foreground">
+              Collected {deal.collectedWeightQuintals} qtl
+            </p>
+            <p className="text-muted-foreground">
+              {deal.collectedOn ? `On ${formatDateForIndia(deal.collectedOn)}` : ''}
+            </p>
+          </div>
+        ) : stage === 'awaiting_payment' ? (
+          <div className="grid gap-0.5">
+            <p className="text-sm font-medium text-foreground">
+              {formatRupees(deal.outstandingAmount ?? deal.payableAmount ?? '0')}{' '}
+              <span className="text-xs font-normal text-muted-foreground">to pay</span>
+            </p>
+            <p className="text-muted-foreground">
+              {deal.paymentStatus === 'part_paid'
+                ? `${formatRupees(deal.paidAmount)} of ${formatRupees(deal.payableAmount ?? '0')} paid`
+                : `${deal.acceptedWeightQuintals} qtl accepted`}
+              {!deal.bankDetailId ? ' · No bank account' : ''}
+            </p>
+          </div>
+        ) : null}
+      </div>
+
+      <div className="flex items-center justify-between gap-2 pt-0.5">
+        {stage === 'needs_location' && deal.farmerPhoneNumber ? (
+          <a
+            href={`tel:${deal.farmerPhoneNumber}`}
+            className={buttonVariants({ size: 'xs', variant: 'outline' })}
+          >
             <PhoneIcon aria-hidden />
             Call farmer
           </a>
-        ) : null}
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            render={<Button variant="ghost" size="icon-sm" aria-label={`More actions for ${farmerLabel(deal)}`} />}
-          >
-            <DotsThreeIcon weight="bold" aria-hidden />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-auto">
-            <DropdownMenuItem onClick={() => onViewHistory(deal)}>View activity</DropdownMenuItem>
-            {canCancel ? (
-              <DropdownMenuItem variant="destructive" onClick={() => onCancel(deal)}>
-                Cancel deal
-              </DropdownMenuItem>
-            ) : null}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
-    )
-  }
-  const stage = workStage(deal)
-  if (stage === 'to_inspect' || stage === 'awaiting_payment' || stage === 'completed') {
-    return (
-      <div className="flex items-center justify-end gap-1">
-        {stage === 'to_inspect' ? (
-          <Button size="sm" onClick={() => onInspect(deal)}>Inspect</Button>
-        ) : stage === 'awaiting_payment' ? (
-          <Button size="sm" onClick={() => onPay(deal)}>
-            <BankIcon aria-hidden />
-            Pay farmer
-          </Button>
         ) : (
-          <Button size="sm" variant="outline" onClick={() => onPay(deal)}>Payments</Button>
+          <span className="inline-flex items-center gap-1 text-xs font-medium text-primary group-hover:underline">
+            {nextActionLabel(deal)}
+            <ArrowRightIcon className="size-3.5" aria-hidden />
+          </span>
         )}
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            render={<Button variant="ghost" size="icon-sm" aria-label={`More actions for ${farmerLabel(deal)}`} />}
+        {stage === 'needs_location' ? (
+          <button
+            type="button"
+            className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+            onClick={() => onOpen(deal.id)}
           >
-            <DotsThreeIcon weight="bold" aria-hidden />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-auto">
-            {stage === 'to_inspect' ? (
-              <DropdownMenuItem onClick={() => onCollect(deal)}>Edit collection</DropdownMenuItem>
-            ) : stage === 'awaiting_payment' ? (
-              // The amount owed can't change once money has gone out against it.
-              <DropdownMenuItem disabled={paid} onClick={() => onInspect(deal)}>
-                {paid ? 'Edit inspection (void payments first)' : 'Edit inspection'}
-              </DropdownMenuItem>
-            ) : null}
-            <DropdownMenuItem onClick={() => onViewHistory(deal)}>View activity</DropdownMenuItem>
-            {canCancel ? (
-              <DropdownMenuItem variant="destructive" onClick={() => onCancel(deal)}>
-                Cancel deal
-              </DropdownMenuItem>
-            ) : null}
-          </DropdownMenuContent>
-        </DropdownMenu>
+            Open
+          </button>
+        ) : null}
+      </div>
+    </article>
+  )
+}
+
+function KeyInfoCell({ deal, today }: { deal: AdminDeal; today: string }) {
+  const stage = workStage(deal)
+  if (stage === 'needs_location') {
+    return (
+      <div className="grid gap-0.5 text-xs">
+        <span className="text-muted-foreground">No pickup location yet</span>
+        <span className="text-muted-foreground tabular-nums">
+          Ready {formatDateForIndia(deal.readyOn)}
+        </span>
       </div>
     )
   }
-  if (deal.stage === 'closed' || stage === 'cancelled') {
+  if (stage === 'to_schedule') {
     return (
-      <Button size="sm" variant="ghost" onClick={() => onViewHistory(deal)}>
-        Activity
+      <div className="grid max-w-64 gap-0.5 text-xs">
+        <span className="truncate font-medium">{deal.pickupLocation}</span>
+        <span className="text-muted-foreground tabular-nums">
+          {deal.readyOn <= today ? 'Ready since' : 'Ready on'} {formatDateForIndia(deal.readyOn)}
+        </span>
+      </div>
+    )
+  }
+  if (stage === 'awaiting_collection') {
+    const isOverdue = deal.pickupScheduledOn && deal.pickupScheduledOn < today
+    const isToday = deal.pickupScheduledOn && deal.pickupScheduledOn === today
+    return (
+      <div className="grid max-w-64 gap-0.5 text-xs tabular-nums">
+        <div className="flex items-center gap-1.5">
+          <span className="font-medium">
+            Pickup {deal.pickupScheduledOn ? formatDateForIndia(deal.pickupScheduledOn) : '—'}
+          </span>
+          {isOverdue ? (
+            <span className="font-medium text-destructive">Overdue</span>
+          ) : isToday ? (
+            <span className="font-medium text-primary">Today</span>
+          ) : null}
+        </div>
+        {deal.pickupLocation ? (
+          <span className="truncate text-muted-foreground">{deal.pickupLocation}</span>
+        ) : null}
+      </div>
+    )
+  }
+  if (stage === 'to_inspect') {
+    return (
+      <div className="grid gap-0.5 text-xs tabular-nums">
+        <span className="font-medium">Collected {deal.collectedWeightQuintals} qtl</span>
+        <span className="text-muted-foreground">
+          On {deal.collectedOn ? formatDateForIndia(deal.collectedOn) : '—'}
+        </span>
+      </div>
+    )
+  }
+  if (stage === 'awaiting_payment') {
+    return (
+      <div className="grid gap-0.5 text-xs tabular-nums">
+        <span className="font-medium">
+          {formatRupees(deal.outstandingAmount ?? deal.payableAmount ?? '0')} to pay
+        </span>
+        <span className="text-muted-foreground">
+          {deal.paymentStatus === 'part_paid'
+            ? `${formatRupees(deal.paidAmount)} of ${formatRupees(deal.payableAmount ?? '0')} paid`
+            : `${deal.acceptedWeightQuintals} qtl accepted`}
+        </span>
+      </div>
+    )
+  }
+  if (stage === 'completed') {
+    return (
+      <div className="grid gap-0.5 text-xs tabular-nums">
+        <span className="font-medium text-primary">
+          Paid {deal.payableAmount ? formatRupees(deal.payableAmount) : '—'}
+        </span>
+        <span className="text-muted-foreground">
+          {deal.acceptedWeightQuintals ? `${deal.acceptedWeightQuintals} qtl accepted` : 'Completed'}
+        </span>
+      </div>
+    )
+  }
+  return (
+    <span className="text-xs text-muted-foreground tabular-nums">
+      Accepted {formatSubmittedAt(deal.acceptedAt).split(' · ')[0]}
+    </span>
+  )
+}
+
+function RowAction({ deal, onOpen }: { deal: AdminDeal; onOpen: (dealId: string) => void }) {
+  const stage = workStage(deal)
+  if (stage === 'needs_location') {
+    return (
+      <div className="flex items-center justify-end gap-1.5">
+        {deal.farmerPhoneNumber ? (
+          <a
+            href={`tel:${deal.farmerPhoneNumber}`}
+            className={buttonVariants({ size: 'sm', variant: 'outline' })}
+          >
+            <PhoneIcon aria-hidden />
+            Call
+          </a>
+        ) : null}
+        <Button size="sm" variant="ghost" onClick={() => onOpen(deal.id)}>
+          Open
+        </Button>
+      </div>
+    )
+  }
+  if (stage === 'completed' || stage === 'cancelled' || stage === 'closed') {
+    return (
+      <Button size="sm" variant="outline" onClick={() => onOpen(deal.id)}>
+        {nextActionLabel(deal)}
       </Button>
     )
   }
-
-  const scheduled = deal.stage === 'awaiting_collection'
   return (
-    <div className="flex items-center justify-end gap-1">
-      <Button size="sm" onClick={() => (scheduled ? onCollect(deal) : onSchedule(deal))}>
-        {scheduled ? 'Record collection' : 'Schedule pickup'}
-      </Button>
-      <DropdownMenu>
-        <DropdownMenuTrigger
-          render={<Button variant="ghost" size="icon-sm" aria-label={`More actions for ${farmerLabel(deal)}`} />}
-        >
-          <DotsThreeIcon weight="bold" aria-hidden />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-auto">
-          <DropdownMenuItem onClick={() => (scheduled ? onSchedule(deal) : onCollect(deal))}>
-            {scheduled ? 'Reschedule pickup' : 'Record collection without scheduling'}
-          </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => onViewHistory(deal)}>View activity</DropdownMenuItem>
-          {canCancel ? (
-            <DropdownMenuItem variant="destructive" onClick={() => onCancel(deal)}>
-              Cancel deal
-            </DropdownMenuItem>
-          ) : null}
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </div>
+    <Button size="sm" onClick={() => onOpen(deal.id)}>
+      {stage === 'awaiting_payment' ? <BankIcon aria-hidden /> : null}
+      {nextActionLabel(deal)}
+    </Button>
   )
 }
 
 export function DealsPage() {
   const search = useSearch({ from: '/deals' })
   const navigate = useNavigate({ from: '/deals' })
-  const tab: DealTab = search.stage ?? 'awaiting_collection'
-  // The dialogs keep their own copy of the deal, because saving moves it out of the list on screen.
-  const [pickupDeal, setPickupDeal] = useState<AdminDeal | null>(null)
-  const [pickupDate, setPickupDate] = useState('')
-  const [collectionDeal, setCollectionDeal] = useState<AdminDeal | null>(null)
-  const [collectionForm, setCollectionForm] = useState<CollectionForm>({ collectedOn: '', quantity: '', quantityUnit: 'quintal' })
-  const [dealError, setDealError] = useState<string | null>(null)
-  const [inspectDeal, setInspectDeal] = useState<AdminDeal | null>(null)
-  const [payDeal, setPayDeal] = useState<AdminDeal | null>(null)
-  const [cancelDeal, setCancelDeal] = useState<AdminDeal | null>(null)
-  const [cancelReason, setCancelReason] = useState('')
-  const [historyDeal, setHistoryDeal] = useState<AdminDeal | null>(null)
+  const [preferredView, setPreferredView] = useState<DealsViewMode>(readPreferredView)
+
+  const inHistory = isHistoryStage(search.stage)
+  const hasNarrowActiveFilter =
+    !inHistory &&
+    (Boolean(search.due) ||
+      (search.stage !== undefined && search.stage !== 'all'))
+
+  // If the admin clicked a specific Today shortcut (e.g. Overdue pickups or Collections to inspect),
+  // land on List view so the exact filtered deals are front and center; otherwise use their chosen view.
+  const activeView: DealsViewMode = inHistory
+    ? 'list'
+    : search.view ?? (hasNarrowActiveFilter ? 'list' : preferredView)
+
+  const queryStage: DealStageFilter = inHistory
+    ? (search.stage ?? 'closed')
+    : activeView === 'board'
+      ? 'active'
+      : (search.stage ?? 'active')
 
   const dealsQuery = useQuery({
-    ...dealListQueryOptions(search),
-    // Keep the current table on screen while another stage or search loads, instead of flashing a spinner.
+    ...dealListQueryOptions(search, {
+      stageOverride: activeView === 'board' && !inHistory ? 'active' : undefined,
+      limit: activeView === 'board' && !inHistory ? 100 : undefined,
+    }),
     placeholderData: keepPreviousData,
   })
   const list = dealsQuery.data
-  const deals = list?.deals ?? []
+  const deals = useMemo(() => list?.deals ?? [], [list?.deals])
 
-  // Replaces the history entry, so Back leaves the page instead of undoing each change.
+  // Replaces the history entry, so Back leaves the page instead of undoing every filter click.
   function updateSearch(patch: Partial<DealsSearch>) {
     void navigate({
       to: '/deals',
@@ -296,52 +484,77 @@ export function DealsPage() {
     })
   }
 
-  // Each mutation stays pending until the on-screen data it affects has refetched, so the table
-  // never shows the old row after "Saving…" clears. ['farmers'] also covers every farmer detail page.
-  const pickupMutation = useMutation({
-    mutationFn: ({ dealId, pickupScheduledOn }: { dealId: string; pickupScheduledOn: string }) =>
-      apiRequest(`/api/admin/deals/${dealId}/pickup-date`, { method: 'POST', body: { pickupScheduledOn } }),
-    onSuccess: () => invalidateQueries(queryKeys.deals, queryKeys.farmers),
-  })
-
-  const collectionMutation = useMutation({
-    mutationFn: ({ dealId, ...body }: { dealId: string } & CollectionForm) =>
-      apiRequest(`/api/admin/deals/${dealId}/collection`, { method: 'POST', body }),
-    onSuccess: () => invalidateQueries(queryKeys.deals, queryKeys.farmers),
-  })
-
-  const cancelMutation = useMutation({
-    mutationFn: ({ dealId, reason }: { dealId: string; reason: string }) =>
-      apiRequest(`/api/admin/deals/${dealId}/cancel`, { method: 'POST', body: { reason } }),
-    onSuccess: () => invalidateQueries(queryKeys.deals, queryKeys.farmers),
-  })
-
-  function openCancelDialog(deal: AdminDeal) {
-    setCancelReason('')
-    setDealError(null)
-    setCancelDeal(deal)
-  }
-
-  async function submitCancelDeal(deal: AdminDeal) {
-    const reason = cancelReason.trim()
-    if (!reason) {
-      setDealError('Enter a reason for cancelling this deal.')
-      return
-    }
-    setDealError(null)
-    try {
-      await cancelMutation.mutateAsync({ dealId: deal.id, reason })
-      setCancelDeal(null)
-      toastSuccess(`Deal with ${farmerLabel(deal)} cancelled.`)
-    } catch (requestError) {
-      setDealError(getErrorMessage(requestError))
+  function switchView(nextView: DealsViewMode) {
+    setPreferredView(nextView)
+    savePreferredView(nextView)
+    if (nextView === 'board') {
+      // Switching to Board shows all active columns together.
+      updateSearch({ view: 'board', stage: undefined, due: undefined, offset: undefined })
+    } else {
+      updateSearch({ view: 'list', offset: undefined })
     }
   }
+
+  function switchMode(mode: 'active' | 'history') {
+    if (mode === 'history') {
+      updateSearch({ stage: 'closed', view: undefined, due: undefined, offset: undefined })
+    } else {
+      updateSearch({ stage: undefined, view: preferredView, due: undefined, offset: undefined })
+    }
+  }
+
+  // Group active deals into the 4 operational board columns, sorted by urgency within each column.
+  const boardColumns = useMemo(() => {
+    const groups: Record<BoardColumnId, AdminDeal[]> = {
+      prep: [],
+      scheduled: [],
+      inspect: [],
+      pay: [],
+    }
+    for (const deal of deals) {
+      const col = boardColumnFor(deal)
+      if (col) groups[col].push(deal)
+    }
+    // Prep: actionable "to_schedule" first, then "needs_location" (waiting on farmer).
+    groups.prep.sort((a, b) => {
+      const aWaiting = workStage(a) === 'needs_location' ? 1 : 0
+      const bWaiting = workStage(b) === 'needs_location' ? 1 : 0
+      if (aWaiting !== bWaiting) return aWaiting - bWaiting
+      return a.readyOn.localeCompare(b.readyOn) || a.acceptedAt.localeCompare(b.acceptedAt)
+    })
+    // Scheduled: earliest pickup date first (overdue -> today -> upcoming).
+    groups.scheduled.sort((a, b) =>
+      (a.pickupScheduledOn ?? '9999').localeCompare(b.pickupScheduledOn ?? '9999'),
+    )
+    // To inspect: oldest collected first.
+    groups.inspect.sort((a, b) =>
+      (a.collectedOn ?? '').localeCompare(b.collectedOn ?? '') || a.acceptedAt.localeCompare(b.acceptedAt),
+    )
+    // To pay: oldest inspected first.
+    groups.pay.sort((a, b) =>
+      (a.inspectedAt ?? '').localeCompare(b.inspectedAt ?? '') || a.acceptedAt.localeCompare(b.acceptedAt),
+    )
+    return groups
+  }, [deals])
+
+  // Flat list in board reading order so Previous/Next in the drawer steps sensibly.
+  const orderedDeals = useMemo(
+    () =>
+      activeView === 'board' && !inHistory
+        ? [
+            ...boardColumns.prep,
+            ...boardColumns.scheduled,
+            ...boardColumns.inspect,
+            ...boardColumns.pay,
+          ]
+        : deals,
+    [activeView, inHistory, boardColumns, deals],
+  )
 
   function exportDealsCsv() {
-    if (!deals.length) return
+    if (!orderedDeals.length) return
     downloadCsv(
-      `farmbridge-deals-${tab}-${list?.businessDate ?? 'export'}.csv`,
+      `farmbridge-deals-${queryStage}-${list?.businessDate ?? 'export'}.csv`,
       [
         'Deal ID',
         'Stage',
@@ -361,7 +574,7 @@ export function DealsPage() {
         'Payment Status',
         'Bank Account',
       ],
-      deals.map((deal) => [
+      orderedDeals.map((deal) => [
         deal.id,
         stageLabels[workStage(deal)],
         farmerLabel(deal),
@@ -381,73 +594,12 @@ export function DealsPage() {
         deal.bankAccountLast4 ? `${deal.bankAccountLabel ?? ''} (••••${deal.bankAccountLast4})` : '',
       ]),
     )
-    toastSuccess(`Exported ${deals.length} deals to CSV.`)
+    toastSuccess(`Exported ${orderedDeals.length} deals to CSV.`)
   }
 
-  // Validation messages and API errors share one message slot per area, so the
-  // handlers below use mutateAsync and route failures into that slot.
-  async function schedulePickupDate(deal: AdminDeal) {
-    const pickupScheduledOn = indianDateToIso(pickupDate.trim())
-    if (!pickupScheduledOn) {
-      setDealError('Pick the pickup date.')
-      return
-    }
-    setDealError(null)
-    try {
-      await pickupMutation.mutateAsync({ dealId: deal.id, pickupScheduledOn })
-      setPickupDeal(null)
-      toastSuccess(`Pickup from ${farmerLabel(deal)} set for ${formatDateForIndia(pickupScheduledOn)}. The farmer can see the date.`)
-    } catch (requestError) {
-      setDealError(getErrorMessage(requestError))
-    }
-  }
-
-  function openPickupEditor(deal: AdminDeal) {
-    setPickupDate(deal.pickupScheduledOn ? formatDateForIndia(deal.pickupScheduledOn) : '')
-    setDealError(null)
-    setPickupDeal(deal)
-  }
-
-  function openCollectionEditor(deal: AdminDeal) {
-    // Quintal entries allow two decimals; fall back to kg if the saved weight needs more precision.
-    const quintals = deal.collectedWeightQuintals ?? ''
-    const fitsQuintals = /^\d+(?:\.\d{1,2})?$/.test(quintals) || quintals === ''
-    setCollectionForm({
-      // Most collections are recorded the same day, so start from today in India.
-      collectedOn: formatDateForIndia(deal.collectedOn ?? list?.businessDate ?? ''),
-      quantity: fitsQuintals
-        ? quintals
-        : (deal.collectedWeightKg ?? '').replace(/\.?0+$/, ''),
-      quantityUnit: fitsQuintals ? 'quintal' : 'kg',
-    })
-    setDealError(null)
-    setCollectionDeal(deal)
-  }
-
-  async function recordCollection(deal: AdminDeal) {
-    const collectedOn = indianDateToIso(collectionForm.collectedOn.trim())
-    if (!collectedOn) {
-      setDealError('Pick the collection date.')
-      return
-    }
-    const quantity = collectionForm.quantity.trim()
-    if (!quantity) {
-      setDealError('Enter the collected weight.')
-      return
-    }
-    setDealError(null)
-    try {
-      await collectionMutation.mutateAsync({
-        dealId: deal.id,
-        collectedOn,
-        quantity,
-        quantityUnit: collectionForm.quantityUnit,
-      })
-      setCollectionDeal(null)
-      toastSuccess(`Collection from ${farmerLabel(deal)} saved. The farmer can see it.`)
-    } catch (requestError) {
-      setDealError(getErrorMessage(requestError))
-    }
+  function countForFilter(stage: DealStageFilter): number | null {
+    if (!list) return null
+    return list.counts[stage] ?? null
   }
 
   return (
@@ -455,10 +607,12 @@ export function DealsPage() {
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div className="grid gap-1">
           <h1 className="font-heading text-2xl">Deals</h1>
-          <p className="text-sm text-muted-foreground">Schedule pickups, record collections and inspections, and pay farmers.</p>
+          <p className="text-sm text-muted-foreground">
+            Track every accepted deal from pickup to payment. Click any deal to work through its next step.
+          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" size="sm" disabled={deals.length === 0} onClick={exportDealsCsv}>
+          <Button variant="outline" size="sm" disabled={orderedDeals.length === 0} onClick={exportDealsCsv}>
             <DownloadSimpleIcon data-icon="inline-start" aria-hidden />
             Export CSV
           </Button>
@@ -471,379 +625,335 @@ export function DealsPage() {
         </div>
       </div>
 
-      <Card>
-        <CardContent className="grid gap-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap gap-1" role="group" aria-label="Show deals">
-              {tabs.map((item) => (
-                <Button
-                  key={item}
-                  size="sm"
-                  variant={tab === item ? 'secondary' : 'ghost'}
-                  aria-pressed={tab === item}
-                  onClick={() =>
-                    updateSearch({
-                      stage: item === 'awaiting_collection' ? undefined : item,
-                      due: undefined,
-                      offset: undefined,
-                    })
-                  }
-                >
-                  {stageLabels[item]}
-                  {list ? <span className="text-muted-foreground tabular-nums">{list.counts[item]}</span> : null}
-                </Button>
-              ))}
-            </div>
-            <SearchBox
-              label="Search deals by farmer"
-              value={search.q ?? ''}
-              onSearch={(q) => updateSearch({ q: q || undefined, offset: undefined })}
-            />
+      {/* Top toolbar: Active vs History, Board vs List toggle, and global search */}
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex gap-1 border bg-background p-1" role="group" aria-label="Deal status scope">
+            <Button
+              size="sm"
+              variant={!inHistory ? 'secondary' : 'ghost'}
+              aria-pressed={!inHistory}
+              onClick={() => switchMode('active')}
+            >
+              Active
+              {list ? (
+                <span className="text-muted-foreground tabular-nums">{list.counts.active}</span>
+              ) : null}
+            </Button>
+            <Button
+              size="sm"
+              variant={inHistory ? 'secondary' : 'ghost'}
+              aria-pressed={inHistory}
+              onClick={() => switchMode('history')}
+            >
+              History
+              {list ? (
+                <span className="text-muted-foreground tabular-nums">{list.counts.closed}</span>
+              ) : null}
+            </Button>
           </div>
-          {search.due ? (
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <Badge variant={search.due === 'overdue' ? 'destructive' : 'secondary'}>
-                {search.due === 'overdue' ? 'Overdue pickups only' : 'Pickups scheduled for today only'}
-              </Badge>
+
+          {!inHistory ? (
+            <div className="flex gap-1 border bg-background p-1" role="group" aria-label="Layout view">
               <Button
-                size="xs"
-                variant="ghost"
-                onClick={() => updateSearch({ due: undefined, offset: undefined })}
+                size="sm"
+                variant={activeView === 'board' ? 'secondary' : 'ghost'}
+                aria-pressed={activeView === 'board'}
+                onClick={() => switchView('board')}
               >
-                Show all awaiting collection
+                <KanbanIcon aria-hidden />
+                Board
+              </Button>
+              <Button
+                size="sm"
+                variant={activeView === 'list' ? 'secondary' : 'ghost'}
+                aria-pressed={activeView === 'list'}
+                onClick={() => switchView('list')}
+              >
+                <RowsIcon aria-hidden />
+                List
               </Button>
             </div>
           ) : null}
+        </div>
 
-          {dealsQuery.isPending ? (
-            <div className="flex min-h-32 items-center justify-center border border-dashed text-sm text-muted-foreground">
-              Loading deals…
-            </div>
-          ) : !list ? (
-            <div className="flex min-h-32 items-center justify-center gap-3 border border-dashed text-sm text-destructive" role="alert">
-              <span>{getErrorMessage(dealsQuery.error)}</span>
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={dealsQuery.isFetching}
-                onClick={() => void dealsQuery.refetch()}
-              >
-                Retry
-              </Button>
-            </div>
-          ) : deals.length === 0 ? (
-            <div className="flex min-h-32 items-center justify-center gap-3 border border-dashed text-sm text-muted-foreground">
-              {search.q ? (
-                <>
-                  No deals match in this stage.
-                  <Button size="xs" variant="outline" onClick={() => updateSearch({ q: undefined })}>
-                    Clear search
-                  </Button>
-                </>
-              ) : (
-                emptyMessages[tab]
-              )}
-            </div>
+        <SearchBox
+          label="Search deals by farmer"
+          value={search.q ?? ''}
+          onSearch={(q) => updateSearch({ q: q || undefined, offset: undefined })}
+        />
+      </div>
+
+      {/* Main workspace area */}
+      {dealsQuery.isPending ? (
+        <Card>
+          <CardContent className="flex min-h-40 items-center justify-center text-sm text-muted-foreground">
+            Loading deals…
+          </CardContent>
+        </Card>
+      ) : !list ? (
+        <Card>
+          <CardContent
+            className="flex min-h-40 items-center justify-center gap-3 text-sm text-destructive"
+            role="alert"
+          >
+            <span>{getErrorMessage(dealsQuery.error)}</span>
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={dealsQuery.isFetching}
+              onClick={() => void dealsQuery.refetch()}
+            >
+              Retry
+            </Button>
+          </CardContent>
+        </Card>
+      ) : activeView === 'board' && !inHistory ? (
+        <div
+          aria-busy={dealsQuery.isPlaceholderData}
+          className={dealsQuery.isPlaceholderData ? 'opacity-60 transition-opacity' : undefined}
+        >
+          {deals.length === 0 ? (
+            <Card>
+              <CardContent className="flex min-h-40 flex-wrap items-center justify-center gap-3 text-sm text-muted-foreground">
+                {search.q ? (
+                  <>
+                    <span>No active deals match “{search.q}”.</span>
+                    <Button size="xs" variant="outline" onClick={() => updateSearch({ q: undefined })}>
+                      Clear search
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="secondary"
+                      onClick={() => updateSearch({ stage: 'closed', view: undefined, offset: undefined })}
+                    >
+                      Search in History
+                    </Button>
+                  </>
+                ) : (
+                  'All caught up. No open deals right now.'
+                )}
+              </CardContent>
+            </Card>
           ) : (
             <>
-              <Table
-                aria-busy={dealsQuery.isPlaceholderData}
-                className={dealsQuery.isPlaceholderData ? 'opacity-60 transition-opacity' : undefined}
-              >
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Farmer</TableHead>
-                    <TableHead>Agreed terms</TableHead>
-                    <TableHead>Pickup location</TableHead>
-                    <TableHead>Pickup date</TableHead>
-                    {afterCollection.includes(tab) ? <TableHead>Collected</TableHead> : null}
-                    {withPayments.includes(tab) ? <TableHead>Payment</TableHead> : null}
-                    {tab === 'all' ? <TableHead>Stage</TableHead> : null}
-                    <TableHead>
-                      <span className="sr-only">Next step</span>
-                    </TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {deals.map((deal) => (
-                    <TableRow key={deal.id}>
-                      <TableCell>
-                        <FarmerCell farmer={deal} />
-                      </TableCell>
-                      <TableCell className="tabular-nums">
-                        <span className="font-medium">{deal.quantityQuintals} qtl</span> at ₹{deal.offeredPricePerKg} / kg
-                        <span className="block text-xs text-muted-foreground">
-                          {deal.moisturePercent}% moisture · {deal.beanCountPer100g} beans / 100 g
-                        </span>
-                        <span className="block text-xs text-muted-foreground">
-                          Accepted {formatSubmittedAt(deal.acceptedAt)}
-                        </span>
-                      </TableCell>
-                      <TableCell className="max-w-72 min-w-52 whitespace-normal">
-                        {deal.pickupLocation ?? <span className="text-muted-foreground">Not shared yet</span>}
-                      </TableCell>
-                      <TableCell className="tabular-nums">
-                        <PickupCell deal={deal} today={list.businessDate} />
-                      </TableCell>
-                      {afterCollection.includes(tab) ? (
-                        <TableCell className="tabular-nums">
-                          {deal.collectedOn && deal.collectedWeightQuintals ? (
-                            <>
-                              {deal.collectedWeightQuintals} qtl
-                              <span className="block text-xs text-muted-foreground">
-                                On {formatDateForIndia(deal.collectedOn)}
-                              </span>
-                              {deal.acceptedWeightQuintals ? (
-                                <span className="block text-xs text-muted-foreground">
-                                  {deal.acceptedWeightQuintals === deal.collectedWeightQuintals
-                                    ? 'All accepted'
-                                    : `${deal.acceptedWeightQuintals} qtl accepted`}
-                                </span>
-                              ) : null}
-                            </>
-                          ) : (
-                            <span className="text-muted-foreground">—</span>
-                          )}
-                        </TableCell>
-                      ) : null}
-                      {withPayments.includes(tab) ? (
-                        <TableCell className="tabular-nums">
-                          <PaymentCell deal={deal} />
-                        </TableCell>
-                      ) : null}
-                      {tab === 'all' ? (
-                        <TableCell>
-                          <Badge variant={workStage(deal) === 'completed' ? 'default' : 'secondary'}>
-                            {stageLabels[workStage(deal)]}
-                          </Badge>
-                        </TableCell>
-                      ) : null}
-                      <TableCell className="text-right">
-                        <DealActions
-                          deal={deal}
-                          onSchedule={openPickupEditor}
-                          onCollect={openCollectionEditor}
-                          onInspect={setInspectDeal}
-                          onPay={setPayDeal}
-                          onCancel={openCancelDialog}
-                          onViewHistory={setHistoryDeal}
-                        />
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <p className="text-sm text-muted-foreground tabular-nums">
-                  Showing {list.offset + 1}–{list.offset + deals.length} of {list.total}
-                </p>
-                {list.offset > 0 || list.hasMore ? (
-                  <div className="flex items-center gap-2">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={list.offset === 0}
-                      onClick={() =>
-                        updateSearch({ offset: Math.max(0, list.offset - list.limit) || undefined })
-                      }
+              <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2 xl:grid-cols-4">
+                {BOARD_COLUMNS.map((column) => {
+                  const items = boardColumns[column.id]
+                  return (
+                    <section
+                      key={column.id}
+                      aria-label={column.title}
+                      className="grid min-w-0 gap-3 border bg-background/70 p-3"
                     >
-                      Previous
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={!list.hasMore}
-                      onClick={() => updateSearch({ offset: list.offset + list.limit })}
-                    >
-                      Next
-                    </Button>
-                  </div>
-                ) : null}
+                      <header className="flex items-start justify-between gap-2 border-b pb-2.5">
+                        <div className="grid min-w-0 gap-0.5">
+                          <h2 className="font-heading text-sm font-medium">{column.title}</h2>
+                          <p className="text-xs text-muted-foreground">{column.hint}</p>
+                        </div>
+                        <Badge variant="secondary" className="shrink-0 tabular-nums">
+                          {items.length}
+                        </Badge>
+                      </header>
+                      {items.length === 0 ? (
+                        <p className="py-6 text-center text-xs text-muted-foreground">{column.empty}</p>
+                      ) : (
+                        <div className="grid min-w-0 gap-2.5">
+                          {items.map((deal) => (
+                            <DealBoardCard
+                              key={deal.id}
+                              deal={deal}
+                              today={list.businessDate}
+                              onOpen={(dealId) => updateSearch({ deal: dealId })}
+                            />
+                          ))}
+                        </div>
+                      )}
+                    </section>
+                  )
+                })}
               </div>
+              {list.hasMore ? (
+                <div className="mt-4 flex items-center justify-between border bg-background px-4 py-2.5 text-xs text-muted-foreground">
+                  <span className="tabular-nums">
+                    Showing the first {deals.length} of {list.total} active deals on the board.
+                  </span>
+                  <Button size="xs" variant="outline" onClick={() => switchView('list')}>
+                    Switch to List to view all
+                  </Button>
+                </div>
+              ) : null}
             </>
           )}
-        </CardContent>
-      </Card>
+        </div>
+      ) : (
+        <Card>
+          <CardContent className="grid gap-4">
+            {/* Stage filter chips for List and History */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap gap-1" role="group" aria-label="Filter deals by stage">
+                {(inHistory ? HISTORY_FILTERS : ACTIVE_LIST_FILTERS).map((chip) => {
+                  const selected = queryStage === chip.stage && !search.due
+                  const count = countForFilter(chip.stage)
+                  return (
+                    <Button
+                      key={chip.stage}
+                      size="sm"
+                      variant={selected ? 'secondary' : 'ghost'}
+                      aria-pressed={selected}
+                      onClick={() =>
+                        updateSearch({
+                          stage: chip.stage === 'active' ? undefined : chip.stage,
+                          due: undefined,
+                          offset: undefined,
+                        })
+                      }
+                    >
+                      {chip.label}
+                      {count !== null ? (
+                        <span className="text-muted-foreground tabular-nums">{count}</span>
+                      ) : null}
+                    </Button>
+                  )
+                })}
+              </div>
 
-      <Dialog
-        open={pickupDeal !== null}
-        onOpenChange={(open) => {
-          if (!open && !pickupMutation.isPending) setPickupDeal(null)
-        }}
-      >
-        <DialogContent className="sm:max-w-md">
-          {(() => {
-            const deal = pickupDeal
-            if (!deal) return null
-            return (
-              <form
-                className="grid gap-4"
-                onSubmit={(event) => {
-                  event.preventDefault()
-                  void schedulePickupDate(deal)
-                }}
-              >
-                <DialogHeader>
-                  <DialogTitle>{deal.pickupScheduledOn ? 'Reschedule pickup' : 'Schedule pickup'}</DialogTitle>
-                  <DialogDescription>
-                    Set the date for the driver to collect cocoa from {farmerLabel(deal)}.
-                  </DialogDescription>
-                </DialogHeader>
-                <p className="bg-muted px-3 py-2 text-sm whitespace-pre-wrap">
-                  <strong>Pickup location:</strong> {deal.pickupLocation}
-                </p>
-                <div className="grid gap-2">
-                  <Label htmlFor="pickup-scheduled-on">Pickup date</Label>
-                  <DatePicker
-                    id="pickup-scheduled-on"
-                    placeholder="Pick the pickup date"
-                    value={pickupDate}
-                    onChange={setPickupDate}
-                  />
-                </div>
-                {dealError ? <p className="text-sm text-destructive" role="alert">{dealError}</p> : null}
-                <DialogFooter>
-                  <DialogClose render={<Button type="button" variant="outline" />}>Cancel</DialogClose>
-                  <Button type="submit" disabled={pickupMutation.isPending}>
-                    {pickupMutation.isPending ? 'Saving…' : deal.pickupScheduledOn ? 'Save new pickup date' : 'Save pickup date'}
+              {/* Sub-filter banner when linked from Today page (overdue / today / needs_location / to_schedule) */}
+              {search.due || search.stage === 'needs_location' || search.stage === 'to_schedule' ? (
+                <div className="flex items-center gap-2 text-xs">
+                  <Badge variant={search.due === 'overdue' ? 'destructive' : 'secondary'}>
+                    {search.due === 'overdue'
+                      ? 'Overdue pickups only'
+                      : search.due === 'today'
+                        ? 'Pickups due today'
+                        : search.stage === 'needs_location'
+                          ? 'Waiting for location'
+                          : 'To schedule'}
+                  </Badge>
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    onClick={() => updateSearch({ stage: undefined, due: undefined, offset: undefined })}
+                  >
+                    Show all active
                   </Button>
-                </DialogFooter>
-              </form>
-            )
-          })()}
-        </DialogContent>
-      </Dialog>
-      <Dialog
-        open={collectionDeal !== null}
-        onOpenChange={(open) => {
-          if (!open && !collectionMutation.isPending) setCollectionDeal(null)
-        }}
-      >
-        <DialogContent className="sm:max-w-md">
-          {(() => {
-            const deal = collectionDeal
-            if (!deal) return null
-            return (
-              <form
-                className="grid gap-4"
-                onSubmit={(event) => {
-                  event.preventDefault()
-                  void recordCollection(deal)
-                }}
-              >
-                <DialogHeader>
-                  <DialogTitle>{deal.collectedOn ? 'Edit collection' : 'Record collection'}</DialogTitle>
-                  <DialogDescription>
-                    Record the date the driver collected cocoa from {farmerLabel(deal)} and the weight on the scale.
-                  </DialogDescription>
-                </DialogHeader>
-                <p className="bg-muted px-3 py-2 text-sm">
-                  <strong>Accepted quote quantity:</strong> {deal.quantityQuintals} quintals
-                </p>
-                <div className="grid gap-2">
-                  <Label htmlFor="collected-on">Collection date</Label>
-                  <DatePicker
-                    id="collected-on"
-                    placeholder="Pick the collection date"
-                    disableFuture
-                    value={collectionForm.collectedOn}
-                    onChange={(collectedOn) => setCollectionForm((current) => ({ ...current, collectedOn }))}
-                  />
                 </div>
-                <div className="grid gap-2">
-                  <Label htmlFor="collected-weight">
-                    Collected weight{' '}
-                    <span className="text-muted-foreground">
-                      ({collectionForm.quantityUnit === 'quintal' ? 'quintals' : 'kg'})
+              ) : null}
+            </div>
+
+            {deals.length === 0 ? (
+              <div className="flex min-h-32 flex-wrap items-center justify-center gap-3 border border-dashed text-sm text-muted-foreground">
+                {search.q ? (
+                  <>
+                    <span>
+                      No {inHistory ? 'closed' : 'active'} deals match “{search.q}”.
                     </span>
-                  </Label>
-                  <div className="flex gap-1" role="group" aria-label="Weight unit">
-                    {(['quintal', 'kg'] as const).map((unit) => (
+                    <Button size="xs" variant="outline" onClick={() => updateSearch({ q: undefined })}>
+                      Clear search
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="secondary"
+                      onClick={() => switchMode(inHistory ? 'active' : 'history')}
+                    >
+                      {inHistory ? 'Search in Active deals' : 'Search in History'}
+                    </Button>
+                  </>
+                ) : inHistory ? (
+                  'No completed or cancelled deals here yet.'
+                ) : (
+                  'No deals in this stage right now.'
+                )}
+              </div>
+            ) : (
+              <>
+                <Table
+                  aria-busy={dealsQuery.isPlaceholderData}
+                  className={dealsQuery.isPlaceholderData ? 'opacity-60 transition-opacity' : undefined}
+                >
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Farmer</TableHead>
+                      <TableHead>Agreed terms</TableHead>
+                      <TableHead>Progress</TableHead>
+                      <TableHead>Details</TableHead>
+                      <TableHead>
+                        <span className="sr-only">Next step</span>
+                      </TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {deals.map((deal) => (
+                      <TableRow
+                        key={deal.id}
+                        className="cursor-pointer"
+                        onClick={(event) => {
+                          if ((event.target as Element).closest('a, button')) return
+                          updateSearch({ deal: deal.id })
+                        }}
+                      >
+                        <TableCell>
+                          <FarmerCell farmer={deal} />
+                        </TableCell>
+                        <TableCell className="tabular-nums">
+                          <span className="font-medium">{deal.quantityQuintals} qtl</span> at ₹
+                          {deal.offeredPricePerKg}/kg
+                          <span className="block text-xs text-muted-foreground">
+                            {deal.moisturePercent}% moisture · {deal.beanCountPer100g} beans/100g
+                          </span>
+                        </TableCell>
+                        <TableCell>
+                          <DealProgress deal={deal} />
+                        </TableCell>
+                        <TableCell>
+                          <KeyInfoCell deal={deal} today={list.businessDate} />
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <RowAction deal={deal} onOpen={(dealId) => updateSearch({ deal: dealId })} />
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <p className="text-sm text-muted-foreground tabular-nums">
+                    Showing {list.offset + 1}–{list.offset + deals.length} of {list.total}
+                  </p>
+                  {list.offset > 0 || list.hasMore ? (
+                    <div className="flex items-center gap-2">
                       <Button
-                        key={unit}
-                        type="button"
                         size="sm"
-                        variant={collectionForm.quantityUnit === unit ? 'default' : 'outline'}
-                        aria-pressed={collectionForm.quantityUnit === unit}
+                        variant="outline"
+                        disabled={list.offset === 0}
                         onClick={() =>
-                          setCollectionForm((current) => ({
-                            ...current,
-                            quantity: convertWeightInput(current.quantity, current.quantityUnit, unit),
-                            quantityUnit: unit,
-                          }))
+                          updateSearch({ offset: Math.max(0, list.offset - list.limit) || undefined })
                         }
                       >
-                        {unit === 'quintal' ? 'Quintals' : 'Kg'}
+                        Previous
                       </Button>
-                    ))}
-                  </div>
-                  <Input
-                    id="collected-weight"
-                    inputMode="decimal"
-                    placeholder={collectionForm.quantityUnit === 'quintal' ? 'e.g. 12.5' : 'e.g. 1250'}
-                    value={collectionForm.quantity}
-                    onChange={(event) => setCollectionForm((current) => ({ ...current, quantity: event.target.value }))}
-                  />
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={!list.hasMore}
+                        onClick={() => updateSearch({ offset: list.offset + list.limit })}
+                      >
+                        Next
+                      </Button>
+                    </div>
+                  ) : null}
                 </div>
-                {dealError ? <p className="text-sm text-destructive" role="alert">{dealError}</p> : null}
-                <DialogFooter>
-                  <DialogClose render={<Button type="button" variant="outline" />}>Cancel</DialogClose>
-                  <Button type="submit" disabled={collectionMutation.isPending}>
-                    {collectionMutation.isPending ? 'Saving…' : deal.collectedOn ? 'Save changes' : 'Save collection'}
-                  </Button>
-                </DialogFooter>
-              </form>
-            )
-          })()}
-        </DialogContent>
-      </Dialog>
-      <Dialog
-        open={cancelDeal !== null}
-        onOpenChange={(open) => {
-          if (!open && !cancelMutation.isPending) setCancelDeal(null)
-        }}
-      >
-        <DialogContent className="sm:max-w-md">
-          {cancelDeal ? (
-            <form
-              className="grid gap-4"
-              onSubmit={(event) => {
-                event.preventDefault()
-                void submitCancelDeal(cancelDeal)
-              }}
-            >
-              <DialogHeader>
-                <DialogTitle>Cancel deal</DialogTitle>
-                <DialogDescription>
-                  Cancel the open deal with {farmerLabel(cancelDeal)} ({cancelDeal.quantityQuintals} quintals at ₹
-                  {cancelDeal.offeredPricePerKg}/kg). This cannot be undone.
-                </DialogDescription>
-              </DialogHeader>
-              <div className="grid gap-2">
-                <Label htmlFor="cancel-deal-reason">Reason</Label>
-                <Textarea
-                  id="cancel-deal-reason"
-                  maxLength={500}
-                  placeholder="e.g. Farmer withdrew lot or quality rejected in full"
-                  value={cancelReason}
-                  onChange={(event) => setCancelReason(event.target.value)}
-                  required
-                />
-              </div>
-              {dealError ? <p className="text-sm text-destructive" role="alert">{dealError}</p> : null}
-              <DialogFooter>
-                <DialogClose render={<Button type="button" variant="outline" />}>Keep deal</DialogClose>
-                <Button type="submit" variant="destructive" disabled={cancelMutation.isPending}>
-                  {cancelMutation.isPending ? 'Cancelling…' : 'Cancel deal'}
-                </Button>
-              </DialogFooter>
-            </form>
-          ) : null}
-        </DialogContent>
-      </Dialog>
-      <DealEventsDialog deal={historyDeal} onClose={() => setHistoryDeal(null)} />
-      <InspectionDialog deal={inspectDeal} onClose={() => setInspectDeal(null)} />
-      <DealPaymentDialog deal={payDeal} today={list?.businessDate ?? ''} onClose={() => setPayDeal(null)} />
+              </>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      <DealWorkspacePanel
+        dealId={search.deal}
+        deals={orderedDeals}
+        businessDate={list?.businessDate}
+        onSelect={(deal) => updateSearch({ deal })}
+      />
     </section>
   )
 }

@@ -1,3 +1,6 @@
+import { File } from "expo-file-system";
+import { Platform } from "react-native";
+
 import type { components, paths } from "@/lib/api-types";
 import { authClient } from "@/lib/auth-client";
 
@@ -208,6 +211,12 @@ export type FarmerProfile = Schemas["FarmerProfile"];
 
 export type FarmerProfileResponse = Success<"/api/farmer/profile", "get">;
 
+export function resolveMediaUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  if (/^(https?:|file:|content:|blob:|data:)/i.test(url)) return url;
+  return `${API_BASE_URL}${url.startsWith("/") ? url : `/${url}`}`;
+}
+
 export function getFarmerProfile() {
   return request<Success<"/api/farmer/profile", "get">>("/api/farmer/profile", {
     method: "GET",
@@ -218,6 +227,61 @@ export function saveFarmerProfile(input: FarmerProfileInput) {
   return request<Success<"/api/farmer/profile", "post">>("/api/farmer/profile", {
     method: "POST",
     body: input,
+  });
+}
+
+/** Uploads a local JPEG photo as multipart form data; the API stores it in Cloudflare R2. */
+export async function uploadFarmerAvatar(
+  fileUri: string,
+): Promise<Success<"/api/farmer/avatar", "post">> {
+  const formData = new FormData();
+  if (Platform.OS === "web") {
+    const response = await fetch(fileUri);
+    const blob = await response.blob();
+    formData.append("file", blob, "avatar.jpg");
+  } else {
+    // Expo's global WinterCG fetch does not support React Native's legacy { uri, name, type }
+    // FormData part; it expects a Blob or an expo-file-system File (which implements bytes()).
+    const normalizedUri = fileUri.startsWith("/") ? `file://${fileUri}` : fileUri;
+    formData.append("file", new File(normalizedUri));
+  }
+
+  const headers: Record<string, string> = {};
+  if (Platform.OS !== "web") {
+    const cookie = await authClient.getCookie();
+    if (cookie) headers.Cookie = cookie;
+  }
+
+  const response = await fetch(`${API_BASE_URL}/api/farmer/avatar`, {
+    method: "POST",
+    body: formData,
+    headers,
+    credentials: Platform.OS === "web" ? "include" : "omit",
+  });
+
+  const data = (await response.json().catch(() => null)) as
+    | Success<"/api/farmer/avatar", "post">
+    | { error?: string; message?: string }
+    | null;
+
+  if (!response.ok) {
+    const message =
+      (data && "error" in data && data.error) ||
+      (data && "message" in data && data.message) ||
+      "Could not upload your photo. Try again.";
+    throw new Error(message);
+  }
+
+  if (!data || !("avatarUrl" in data) || !data.avatarUrl) {
+    throw new Error("Farmbridge returned an empty photo response.");
+  }
+
+  return data;
+}
+
+export function deleteFarmerAvatar() {
+  return request<Success<"/api/farmer/avatar", "delete">>("/api/farmer/avatar", {
+    method: "DELETE",
   });
 }
 

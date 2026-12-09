@@ -1,7 +1,9 @@
 import { SignOutIcon } from '@phosphor-icons/react'
 import { useQuery } from '@tanstack/react-query'
+import { useEffect, useRef } from 'react'
 import { Link, Outlet } from '@tanstack/react-router'
 
+import { SoundToggle } from '@/components/sound-toggle'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -9,6 +11,7 @@ import { Button } from '@/components/ui/button'
 import { Toaster } from '@/components/ui/toast'
 import { useAdminAuth } from '@/lib/admin-auth'
 import { defaultOfferQueueQueryOptions } from '@/lib/offers'
+import { cue } from '@/lib/sound'
 
 const navLinkClass =
   'flex shrink-0 items-center gap-1.5 px-2.5 py-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground [&.active]:bg-muted [&.active]:font-medium [&.active]:text-foreground'
@@ -17,6 +20,15 @@ const navLinkClass =
 function PendingQuotesBadge() {
   const { data } = useQuery(defaultOfferQueueQueryOptions)
   const pending = data?.counts.pending ?? 0
+
+  // Chime when new quotes arrive while the admin has the app open, not on first load.
+  const previous = useRef<number | null>(null)
+  useEffect(() => {
+    if (data === undefined) return
+    if (previous.current !== null && pending > previous.current) cue('attention', { emphasis: 'subtle' })
+    previous.current = pending
+  }, [data, pending])
+
   if (pending === 0) return null
   return (
     <Badge className="tabular-nums">
@@ -65,6 +77,7 @@ export function AdminLayout() {
           <Badge variant="outline" className="hidden tabular-nums md:inline-flex">
             Admin{session?.user.phoneNumber ? ` · ${session.user.phoneNumber}` : ''}
           </Badge>
+          <SoundToggle />
           <ThemeToggle />
           <Button variant="ghost" size="sm" onClick={() => void signOut()} disabled={signingOut}>
             <SignOutIcon data-icon="inline-start" aria-hidden />

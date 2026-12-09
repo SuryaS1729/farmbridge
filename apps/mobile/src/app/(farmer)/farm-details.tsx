@@ -11,7 +11,9 @@ import { KeyboardAwareScrollView, type KeyboardAwareScrollViewRef } from "react-
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { FarmDetailsForm } from "@/components/farm-details-form";
+import { ProfilePhotoPicker } from "@/components/profile-photo-picker";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { FORM_KEYBOARD_BOTTOM_OFFSET, FormKeyboardToolbar } from "@/components/ui/form-keyboard-toolbar";
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
@@ -76,13 +78,18 @@ export default function EditFarmDetailsScreen() {
             <Button label="Try again" variant="outline" onPress={() => void profileResult.refetch()} />
           </View>
         ) : (
-          <FarmDetailsForm
-            initial={profile}
-            phoneNumber={phoneNumber}
-            scrollRef={scrollRef}
-            submitLabel="Save changes"
-            onSaved={() => router.back()}
-          />
+          <>
+            <Card style={styles.photoCard}>
+              <ProfilePhotoPicker avatarUrl={profileResult.data?.avatarUrl} />
+            </Card>
+            <FarmDetailsForm
+              initial={profile}
+              phoneNumber={phoneNumber}
+              scrollRef={scrollRef}
+              submitLabel="Save changes"
+              onSaved={() => router.back()}
+            />
+          </>
         )}
       </KeyboardAwareScrollView>
       <FormKeyboardToolbar />
@@ -104,4 +111,5 @@ const styles = StyleSheet.create({
   },
   backButton: { paddingVertical: Space.two, paddingRight: Space.four },
   intro: { gap: Space.two },
+  photoCard: { padding: Space.four },
 });

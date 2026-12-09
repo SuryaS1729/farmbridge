@@ -31,9 +31,10 @@ export const queryKeys = {
   /** Prefix for every offer queue; invalidate this to refresh all status/filter combinations. */
   offers: ['offers'] as const,
   offerQueue: (status: string, params: Record<string, string>) => ['offers', status, params] as const,
-  /** Prefix for every deal list; invalidate this to refresh all stages and searches. */
+  /** Prefix for every deal list and detail; invalidate this to refresh all stages, searches, and open drawers. */
   deals: ['deals'] as const,
   dealList: (params: Record<string, string>) => ['deals', params] as const,
+  dealDetail: (dealId: string) => ['deals', 'detail', dealId] as const,
   dealEvents: (dealId: string) => ['deals', dealId, 'events'] as const,
   dispatch: (params: Record<string, string>) => ['dispatch', params] as const,
   auditLogs: (params: Record<string, string>) => ['auditLogs', params] as const,

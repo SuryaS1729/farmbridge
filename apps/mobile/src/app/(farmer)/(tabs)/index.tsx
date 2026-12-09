@@ -10,6 +10,7 @@ import {
 import { router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { FarmerAvatar } from "@/components/farmer-avatar";
 import { LivePriceCard, type PriceUnit } from "@/components/live-price-card";
 import { OrderCarousel, OrderStatusCard } from "@/components/order-status-card";
 import { Button } from "@/components/ui/button";
@@ -82,13 +83,9 @@ export default function FarmerHomeScreen() {
             accessibilityLabel="Open profile"
             hitSlop={8}
             onPress={() => router.push("../profile")}
-            style={({ pressed }) => [
-              styles.profileButton,
-              { backgroundColor: theme.accent },
-              pressed && styles.pressed,
-            ]}
+            style={({ pressed }) => [styles.profileButton, pressed && styles.pressed]}
           >
-            <Icon name="person" size={22} color={theme.accentText} />
+            <FarmerAvatar uri={profile.data?.avatarUrl} size={36} variant="solid" />
           </Pressable>
         </View>
 

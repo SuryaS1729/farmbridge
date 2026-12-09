@@ -3,6 +3,7 @@ import { Link, useParams } from '@tanstack/react-router'
 import { queryOptions, useQuery } from '@tanstack/react-query'
 
 import { FarmerBankAccounts } from '@/components/bank-details-panel'
+import { FarmerAvatar } from '@/components/farmer-avatar'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -22,6 +23,7 @@ import { queryKeys } from '@/lib/queries'
 type FarmerProfile = {
   userId: string
   phoneNumber: string | null
+  avatarUrl: string | null
   signedUpAt: string
   aadhaarName: string | null
   village: string | null
@@ -184,15 +186,18 @@ export function FarmerDetailPage() {
       ) : (
         <>
           <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
-            <div className="grid gap-1">
-              <h1 className="font-heading text-2xl">
-                {farmer.aadhaarName ?? formatPhone(farmer.phoneNumber)}
-              </h1>
-              <p className="text-sm text-muted-foreground tabular-nums">
-                {formatPhone(farmer.phoneNumber)}
-                {farmer.village ? ` · ${farmer.village}` : ''}
-                {farmer.mandal ? `, ${farmer.mandal} mandal` : ''}
-              </p>
+            <div className="flex items-center gap-4">
+              <FarmerAvatar avatarUrl={farmer.avatarUrl} name={farmer.aadhaarName} size="lg" />
+              <div className="grid gap-1">
+                <h1 className="font-heading text-2xl">
+                  {farmer.aadhaarName ?? formatPhone(farmer.phoneNumber)}
+                </h1>
+                <p className="text-sm text-muted-foreground tabular-nums">
+                  {formatPhone(farmer.phoneNumber)}
+                  {farmer.village ? ` · ${farmer.village}` : ''}
+                  {farmer.mandal ? `, ${farmer.mandal} mandal` : ''}
+                </p>
+              </div>
             </div>
             <div className="flex flex-wrap gap-2">
               {farmer.onboardedAt ? (
@@ -362,6 +367,16 @@ export function FarmerDetailPage() {
                                       : `${formatRupees(quote.paidAmount ?? '0')} / ${formatRupees(quote.payableAmount)} paid`}
                                   </span>
                                 ) : null}
+                                <Link
+                                  to="/deals"
+                                  search={{
+                                    stage: quote.dealStatus === 'open' ? undefined : 'closed',
+                                    deal: quote.dealId,
+                                  }}
+                                  className="mt-1 inline-block font-medium text-primary underline-offset-4 hover:underline"
+                                >
+                                  Open deal →
+                                </Link>
                               </div>
                             ) : (
                               <span className="text-muted-foreground">—</span>

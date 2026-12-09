@@ -1,9 +1,10 @@
 import { CaretLeftIcon, CaretRightIcon, XIcon } from '@phosphor-icons/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link } from '@tanstack/react-router'
+import { Link, useNavigate } from '@tanstack/react-router'
 import { useState } from 'react'
 
 import { DatePicker } from '@/components/date-picker'
+import { FarmerAvatar } from '@/components/farmer-avatar'
 import { farmerLabel } from '@/components/farmer-cell'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
@@ -126,6 +127,7 @@ type QuoteReviewPanelProps = {
 
 export function QuoteReviewPanel({ quoteId, offers, loading, onSelect }: QuoteReviewPanelProps) {
   const queryClient = useQueryClient()
+  const navigate = useNavigate()
   const now = useNow()
   const [lastSeen, setLastSeen] = useState<AdminOffer | null>(null)
   // A quote being decided leaves the list before the panel moves on; don't report it as missing.
@@ -151,7 +153,7 @@ export function QuoteReviewPanel({ quoteId, offers, loading, onSelect }: QuoteRe
   const acceptMutation = useMutation({
     // updatedAt as shown on screen: the API refuses if the farmer revised the quote since.
     mutationFn: ({ target, pickupScheduledOn }: { target: AdminOffer; pickupScheduledOn?: string }) =>
-      apiRequest(`/api/admin/offers/${target.id}/accept`, {
+      apiRequest<{ deal: { id: string } }>(`/api/admin/offers/${target.id}/accept`, {
         method: 'POST',
         body: { expectedUpdatedAt: target.updatedAt, pickupScheduledOn },
       }),
@@ -184,15 +186,24 @@ export function QuoteReviewPanel({ quoteId, offers, loading, onSelect }: QuoteRe
     setDecisionError(null)
     setDecidedId(target.id)
     try {
-      await acceptMutation.mutateAsync({ target, pickupScheduledOn })
+      const result = await acceptMutation.mutateAsync({ target, pickupScheduledOn })
       setAcceptingOffer(null)
       onSelect(next)
       const followUp = pickupScheduledOn
         ? `Pickup set for ${formatDateForIndia(pickupScheduledOn)}.`
         : target.pickupLocation
-          ? 'Set a pickup date on the Deals page.'
-          : 'The farmer still needs to add a pickup location.'
-      toastSuccess(`Accepted ${farmerLabel(target)}’s quote. ${followUp}`)
+          ? 'Ready to schedule pickup.'
+          : 'Waiting on farmer to add a pickup location.'
+      const createdDealId = result?.deal?.id
+      toastSuccess(
+        `Accepted ${farmerLabel(target)}’s quote. ${followUp}`,
+        createdDealId
+          ? {
+              label: 'Open deal',
+              onClick: () => void navigate({ to: '/deals', search: { deal: createdDealId } }),
+            }
+          : undefined,
+      )
     } catch (requestError) {
       setDecidedId(null)
       setDecisionError(getErrorMessage(requestError))
@@ -243,15 +254,24 @@ export function QuoteReviewPanel({ quoteId, offers, loading, onSelect }: QuoteRe
     >
       <SheetContent>
         <header className="flex items-start justify-between gap-4 border-b p-4 sm:px-6">
-          <div className="grid gap-1.5">
-            <DialogTitle className="text-lg">{offer ? farmerLabel(offer, 'Unknown farmer') : 'Quote'}</DialogTitle>
-            <DialogDescription className="tabular-nums">
-              {offer
-                ? [formatPhone(offer.farmerPhoneNumber), place].filter(Boolean).join(' · ')
-                : loading
-                  ? 'Loading quote…'
-                  : 'Not in this list'}
-            </DialogDescription>
+          <div className="flex min-w-0 items-center gap-3">
+            {offer ? (
+              <FarmerAvatar
+                avatarUrl={offer.farmerAvatarUrl}
+                name={offer.farmerName}
+                size="md"
+              />
+            ) : null}
+            <div className="grid min-w-0 gap-1">
+              <DialogTitle className="text-lg">{offer ? farmerLabel(offer, 'Unknown farmer') : 'Quote'}</DialogTitle>
+              <DialogDescription className="tabular-nums">
+                {offer
+                  ? [formatPhone(offer.farmerPhoneNumber), place].filter(Boolean).join(' · ')
+                  : loading
+                    ? 'Loading quote…'
+                    : 'Not in this list'}
+              </DialogDescription>
+            </div>
           </div>
           <div className="flex shrink-0 items-center gap-1">
             {found ? (
