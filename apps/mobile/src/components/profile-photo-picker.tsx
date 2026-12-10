@@ -1,17 +1,18 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import * as ImagePicker from "expo-image-picker";
-import { useEffect, useState } from "react";
-import { Linking, Modal, Platform, Pressable, StyleSheet, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useEffect, useRef, useState } from "react";
+import { Linking, Platform, Pressable, StyleSheet, View } from "react-native";
 
 import { CameraCaptureModal } from "@/components/camera-capture-modal";
 import { FarmerAvatar } from "@/components/farmer-avatar";
 import { FormError } from "@/components/form-errors";
 import { ThemedText } from "@/components/themed-text";
+import { AppBottomSheet } from "@/components/ui/bottom-sheet";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Icon } from "@/components/ui/icon";
 import { Radius, Space } from "@/constants/theme";
 import { useTheme } from "@/hooks/use-theme";
-import { prepareAvatarImage } from "@/lib/avatar-image";
+import { cleanupTempImageUri, prepareAvatarImage } from "@/lib/avatar-image";
 import {
   deleteFarmerAvatar,
   uploadFarmerAvatar,
@@ -22,6 +23,18 @@ import { posthog } from "@/lib/posthog";
 import { actionErrorMessage, profileQuery, queryKeys } from "@/lib/queries";
 
 type PhotoSource = "camera" | "gallery";
+
+// On iOS, presenting another modal or PHPickerViewController while a modal/sheet is still
+// animating out silently drops the new presentation. Wait for dismissal to settle first.
+const IOS_MODAL_SETTLE_MS = 350;
+
+function afterModalDismiss(fn: () => void) {
+  if (Platform.OS === "ios") {
+    setTimeout(fn, IOS_MODAL_SETTLE_MS);
+  } else {
+    fn();
+  }
+}
 
 function useAvatarActions(onBusyChange?: (busy: boolean) => void) {
   const queryClient = useQueryClient();
@@ -36,10 +49,10 @@ function useAvatarActions(onBusyChange?: (busy: boolean) => void) {
       return uploadFarmerAvatar(uri);
     },
     onSuccess: ({ avatarUrl }, { source }) => {
+      // Only patch an already-loaded profile; never fabricate `onboarded: false`
+      // on an empty cache, which would kick an onboarded farmer back to onboarding.
       queryClient.setQueryData<FarmerProfileResponse>(profileQuery.queryKey, (current) =>
-        current
-          ? { ...current, avatarUrl }
-          : { profile: null, avatarUrl, onboarded: false },
+        current ? { ...current, avatarUrl } : current,
       );
       void queryClient.invalidateQueries({ queryKey: queryKeys.profile });
       setLocalPreviewUri(null);
@@ -52,9 +65,7 @@ function useAvatarActions(onBusyChange?: (busy: boolean) => void) {
     mutationFn: deleteFarmerAvatar,
     onSuccess: () => {
       queryClient.setQueryData<FarmerProfileResponse>(profileQuery.queryKey, (current) =>
-        current
-          ? { ...current, avatarUrl: null }
-          : { profile: null, avatarUrl: null, onboarded: false },
+        current ? { ...current, avatarUrl: null } : current,
       );
       void queryClient.invalidateQueries({ queryKey: queryKeys.profile });
       setLocalPreviewUri(null);
@@ -73,15 +84,22 @@ function useAvatarActions(onBusyChange?: (busy: boolean) => void) {
     setProcessing(true);
     setLocalPreviewUri(rawUri);
 
+    let preparedUri: string | null = null;
     try {
-      const preparedUri = await prepareAvatarImage(rawUri);
+      preparedUri = await prepareAvatarImage(rawUri);
       setLocalPreviewUri(preparedUri);
-      setProcessing(false);
       await uploadMutation.mutateAsync({ uri: preparedUri, source });
     } catch (uploadError) {
-      setProcessing(false);
       setLocalPreviewUri(null);
       setError(actionErrorMessage(uploadError, "Could not upload your photo. Try again."));
+    } finally {
+      setProcessing(false);
+      if (preparedUri && preparedUri !== rawUri) {
+        cleanupTempImageUri(preparedUri);
+      }
+      if (source === "camera") {
+        cleanupTempImageUri(rawUri);
+      }
     }
   }
 
@@ -167,6 +185,7 @@ export function ProfilePhotoPicker({
 }) {
   const theme = useTheme();
   const actions = useAvatarActions(onBusyChange);
+  const [confirmingRemove, setConfirmingRemove] = useState(false);
   const displayUri = actions.localPreviewUri ?? avatarUrl ?? null;
   const hasPhoto = Boolean(displayUri);
 
@@ -256,7 +275,7 @@ export function ProfilePhotoPicker({
         <Pressable
           accessibilityRole="button"
           hitSlop={8}
-          onPress={() => void actions.removePhoto()}
+          onPress={() => setConfirmingRemove(true)}
           style={({ pressed }) => [styles.removeLink, pressed && styles.pressed]}
         >
           <Icon name="trash" size={16} color={theme.textSecondary} />
@@ -284,7 +303,18 @@ export function ProfilePhotoPicker({
         visible={actions.cameraOpen}
         onClose={() => actions.setCameraOpen(false)}
         onCaptured={actions.handleCaptured}
-        onChooseFromGallery={() => void actions.pickFromGallery()}
+        onChooseFromGallery={() => afterModalDismiss(() => void actions.pickFromGallery())}
+      />
+
+      <ConfirmDialog
+        visible={confirmingRemove}
+        title="Remove profile photo?"
+        message="Your profile photo will be removed. You can add a new one anytime."
+        cancelLabel="Cancel"
+        confirmLabel="Remove"
+        destructive
+        onClose={() => setConfirmingRemove(false)}
+        onConfirm={() => void actions.removePhoto()}
       />
     </View>
   );
@@ -301,26 +331,41 @@ export function EditableProfileAvatar({
   size?: number;
 }) {
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
   const actions = useAvatarActions();
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [confirmingRemove, setConfirmingRemove] = useState(false);
 
   const displayUri = actions.localPreviewUri ?? avatarUrl ?? null;
   const hasPhoto = Boolean(displayUri);
 
-  function chooseCamera() {
+  const pendingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (pendingTimerRef.current) clearTimeout(pendingTimerRef.current);
+    };
+  }, []);
+
+  function runAfterSheetClose(fn: () => void) {
     setSheetOpen(false);
-    actions.openCamera();
+    if (Platform.OS === "ios") {
+      if (pendingTimerRef.current) clearTimeout(pendingTimerRef.current);
+      pendingTimerRef.current = setTimeout(fn, IOS_MODAL_SETTLE_MS);
+    } else {
+      fn();
+    }
+  }
+
+  function chooseCamera() {
+    runAfterSheetClose(() => actions.openCamera());
   }
 
   function chooseGallery() {
-    setSheetOpen(false);
-    void actions.pickFromGallery();
+    runAfterSheetClose(() => void actions.pickFromGallery());
   }
 
   function chooseRemove() {
-    setSheetOpen(false);
-    void actions.removePhoto();
+    runAfterSheetClose(() => setConfirmingRemove(true));
   }
 
   return (
@@ -349,79 +394,83 @@ export function EditableProfileAvatar({
         </View>
       ) : null}
 
-      <Modal
-        visible={sheetOpen}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setSheetOpen(false)}
-      >
-        <Pressable style={styles.sheetBackdrop} onPress={() => setSheetOpen(false)}>
-          <Pressable
-            onPress={() => {}}
-            style={[
-              styles.sheet,
-              {
-                backgroundColor: theme.backgroundElement,
-                borderColor: theme.border,
-                paddingBottom: insets.bottom + Space.four,
-              },
-            ]}
-          >
-            <ThemedText type="smallBold" style={styles.sheetTitle}>
-              Profile photo
-            </ThemedText>
-
-            <Pressable
-              accessibilityRole="button"
-              onPress={chooseCamera}
-              style={({ pressed }) => [
-                styles.sheetRow,
-                pressed && { backgroundColor: theme.backgroundSubtle },
-              ]}
-            >
-              <Icon name="camera" size={22} color={theme.accent} />
-              <ThemedText>Take a photo</ThemedText>
-            </Pressable>
-
-            <View style={[styles.sheetDivider, { backgroundColor: theme.border }]} />
-
-            <Pressable
-              accessibilityRole="button"
-              onPress={chooseGallery}
-              style={({ pressed }) => [
-                styles.sheetRow,
-                pressed && { backgroundColor: theme.backgroundSubtle },
-              ]}
-            >
-              <Icon name="photoLibrary" size={22} color={theme.text} />
-              <ThemedText>Upload from gallery</ThemedText>
-            </Pressable>
-
-            {hasPhoto ? (
-              <>
-                <View style={[styles.sheetDivider, { backgroundColor: theme.border }]} />
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={chooseRemove}
-                  style={({ pressed }) => [
-                    styles.sheetRow,
-                    pressed && { backgroundColor: theme.backgroundSubtle },
-                  ]}
-                >
-                  <Icon name="trash" size={22} color={theme.danger} />
-                  <ThemedText style={{ color: theme.danger }}>Remove photo</ThemedText>
-                </Pressable>
-              </>
-            ) : null}
-          </Pressable>
+      {actions.needsLibrarySettings ? (
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => void Linking.openSettings()}
+          style={({ pressed }) => [styles.settingsLink, pressed && styles.pressed]}
+        >
+          <ThemedText type="smallBold" style={{ color: theme.accent }}>
+            Open Settings
+          </ThemedText>
         </Pressable>
-      </Modal>
+      ) : null}
+
+      <AppBottomSheet
+        open={sheetOpen}
+        onClose={() => setSheetOpen(false)}
+        title="Profile photo"
+      >
+        <Pressable
+          accessibilityRole="button"
+          onPress={chooseCamera}
+          style={({ pressed }) => [
+            styles.sheetRow,
+            pressed && { backgroundColor: theme.backgroundSubtle },
+          ]}
+        >
+          <Icon name="camera" size={22} color={theme.accent} />
+          <ThemedText>Take a photo</ThemedText>
+        </Pressable>
+
+        <View style={[styles.sheetDivider, { backgroundColor: theme.border }]} />
+
+        <Pressable
+          accessibilityRole="button"
+          onPress={chooseGallery}
+          style={({ pressed }) => [
+            styles.sheetRow,
+            pressed && { backgroundColor: theme.backgroundSubtle },
+          ]}
+        >
+          <Icon name="photoLibrary" size={22} color={theme.text} />
+          <ThemedText>Upload from gallery</ThemedText>
+        </Pressable>
+
+        {hasPhoto ? (
+          <>
+            <View style={[styles.sheetDivider, { backgroundColor: theme.border }]} />
+            <Pressable
+              accessibilityRole="button"
+              onPress={chooseRemove}
+              style={({ pressed }) => [
+                styles.sheetRow,
+                pressed && { backgroundColor: theme.backgroundSubtle },
+              ]}
+            >
+              <Icon name="trash" size={22} color={theme.danger} />
+              <ThemedText style={{ color: theme.danger }}>Remove photo</ThemedText>
+            </Pressable>
+          </>
+        ) : null}
+      </AppBottomSheet>
 
       <CameraCaptureModal
         visible={actions.cameraOpen}
         onClose={() => actions.setCameraOpen(false)}
         onCaptured={actions.handleCaptured}
-        onChooseFromGallery={() => void actions.pickFromGallery()}
+        onChooseFromGallery={() => afterModalDismiss(() => void actions.pickFromGallery())}
+      />
+
+      <ConfirmDialog
+        visible={confirmingRemove}
+        title="Remove profile photo?"
+        message="Your profile photo will be removed. You can add a new one anytime."
+        cancelLabel="Cancel"
+        confirmLabel="Remove"
+        destructive
+        onClose={() => setConfirmingRemove(false)}
+        onConfirm={() => void actions.removePhoto()}
       />
     </View>
   );
@@ -506,21 +555,6 @@ const styles = StyleSheet.create({
   compactError: {
     width: "100%",
     maxWidth: 320,
-  },
-  sheetBackdrop: {
-    flex: 1,
-    backgroundColor: "rgba(21, 21, 15, 0.45)",
-    justifyContent: "flex-end",
-  },
-  sheet: {
-    borderTopLeftRadius: Radius.card,
-    borderTopRightRadius: Radius.card,
-    borderTopWidth: 1,
-    paddingTop: Space.four,
-  },
-  sheetTitle: {
-    paddingHorizontal: Space.page,
-    paddingBottom: Space.three,
   },
   sheetRow: {
     flexDirection: "row",

@@ -1,9 +1,10 @@
+import { useIsScreenFocused as useIsFocused } from "@/hooks/use-screen-focused";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, AppState, StyleSheet, View } from "react-native";
 import Animated, {
+  cancelAnimation,
   Easing,
-  ReduceMotion,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
@@ -20,6 +21,7 @@ import { Space } from "@/constants/theme";
 import { useColorScheme } from "@/hooks/use-color-scheme";
 import { useTheme } from "@/hooks/use-theme";
 import type { TodayPriceResponse } from "@/lib/farmbridge-api";
+import { OFFLINE_MESSAGE } from "@/lib/queries";
 
 export type PriceUnit = "kg" | "quintal";
 
@@ -42,10 +44,25 @@ const BADGE_LABEL: Record<BadgeState, string> = {
   offline: "OFFLINE",
 };
 
-/** Re-renders on an interval while the app is active so the live / offline state keeps up with the clock. */
-function useNow(intervalMs: number) {
+const priceFormatters = new Map<number, Intl.NumberFormat>();
+function getPriceFormatter(decimals: number) {
+  let formatter = priceFormatters.get(decimals);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat("en-IN", {
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals,
+    });
+    priceFormatters.set(decimals, formatter);
+  }
+  return formatter;
+}
+
+/** Re-renders on an interval only while this screen is focused and the app is active. */
+function useNow(intervalMs: number, enabled: boolean) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
+    if (!enabled) return;
+    setNow(Date.now());
     let active = AppState.currentState === "active";
     const tick = () => {
       if (active) setNow(Date.now());
@@ -59,7 +76,7 @@ function useNow(intervalMs: number) {
       clearInterval(timer);
       subscription.remove();
     };
-  }, [intervalMs]);
+  }, [intervalMs, enabled]);
   return now;
 }
 
@@ -94,28 +111,33 @@ function useRollingNumber(target: number, reduceMotion: boolean) {
 }
 
 /**
- * A small "● LIVE" mark for the card's top-right corner, with no pill behind it. The dot always pulses, in every state, so the price always
- * reads as live; only the colour and word change. It is small and slow, so it runs
- * even with the phone's reduce-motion setting.
+ * A small "● LIVE" mark for the card's top-right corner, with no pill behind it.
+ * Pulses while focused, active, online, and Reduce Motion is off.
  */
-function LiveBadge({ state }: { state: BadgeState }) {
+function LiveBadge({ state, active }: { state: BadgeState; active: boolean }) {
   const theme = useTheme();
   const dark = useColorScheme() === "dark";
+  const reduceMotion = useReducedMotion();
   const pulse = useSharedValue(0);
+  const shouldPulse = active && !reduceMotion && state !== "offline";
 
   useEffect(() => {
+    if (!shouldPulse) {
+      cancelAnimation(pulse);
+      pulse.value = 0;
+      return;
+    }
+    pulse.value = 0;
     pulse.value = withRepeat(
       withTiming(1, {
         duration: 1400,
         easing: Easing.out(Easing.quad),
-        reduceMotion: ReduceMotion.Never,
       }),
       -1,
       false,
-      undefined,
-      ReduceMotion.Never,
     );
-  }, [pulse]);
+    return () => cancelAnimation(pulse);
+  }, [pulse, shouldPulse]);
 
   const ringStyle = useAnimatedStyle(() => ({
     opacity: 0.55 * (1 - pulse.value),
@@ -157,21 +179,24 @@ type Props = {
  */
 export function LivePriceCard({ query, unit, onUnitChange, children }: Props) {
   const theme = useTheme();
+  const isFocused = useIsFocused();
   const reduceMotion = useReducedMotion();
-  const now = useNow(5_000);
+  const now = useNow(5_000, isFocused);
   const { data, isPending, isError, fetchStatus, dataUpdatedAt, isFetching, refetch } = query;
   const price = data?.price ?? null;
 
   const perKg = price ? Number(price.basePricePerKg) : NaN;
   const shownPerKg = useRollingNumber(perKg, reduceMotion);
 
-  // A brief glow and "UPDATED" badge when the price changes while the farmer is looking.
-  const lastPrice = useRef<string | null>(null);
+  // A brief glow and "UPDATED" badge when the price publishes or changes while the farmer is looking.
+  const hasSettledOnce = useRef(!isPending);
+  const lastPrice = useRef<string | null>(price?.basePricePerKg ?? null);
   const glow = useSharedValue(0);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   useEffect(() => {
+    if (isPending) return;
     const current = price?.basePricePerKg ?? null;
-    if (lastPrice.current !== null && current !== null && current !== lastPrice.current) {
+    if (hasSettledOnce.current && current !== null && current !== lastPrice.current) {
       setUpdatedAt(Date.now());
       if (!reduceMotion) {
         glow.value = withSequence(
@@ -180,12 +205,14 @@ export function LivePriceCard({ query, unit, onUnitChange, children }: Props) {
         );
       }
     }
+    hasSettledOnce.current = true;
     lastPrice.current = current;
-  }, [price?.basePricePerKg, reduceMotion, glow]);
+  }, [isPending, price?.basePricePerKg, reduceMotion, glow]);
   const glowStyle = useAnimatedStyle(() => ({ opacity: glow.value * 0.35 }));
 
-  const offline =
-    !isPending && (fetchStatus === "paused" || isError || now - dataUpdatedAt > STALE_AFTER_MS);
+  const offlinePending = isPending && fetchStatus === "paused";
+  const stale = dataUpdatedAt > 0 && now - dataUpdatedAt > STALE_AFTER_MS && !isFetching;
+  const offline = offlinePending || fetchStatus === "paused" || isError || stale;
   const justUpdated = updatedAt !== null && now - updatedAt < UPDATED_BADGE_MS;
   const badge: BadgeState = offline
     ? "offline"
@@ -200,10 +227,7 @@ export function LivePriceCard({ query, unit, onUnitChange, children }: Props) {
   const decimals = source?.split(".")[1]?.replace(/0+$/, "").length ?? 0;
   const shownValue = unit === "kg" ? shownPerKg : shownPerKg * 100;
   const formatted = Number.isFinite(shownValue)
-    ? new Intl.NumberFormat("en-IN", {
-        minimumFractionDigits: decimals,
-        maximumFractionDigits: decimals,
-      }).format(shownValue)
+    ? getPriceFormatter(decimals).format(shownValue)
     : "";
 
   return (
@@ -217,10 +241,12 @@ export function LivePriceCard({ query, unit, onUnitChange, children }: Props) {
         <ThemedText type="label" themeColor="textSecondary">
           TODAY&apos;S COCOA PRICE
         </ThemedText>
-        <LiveBadge state={badge} />
+        <LiveBadge state={badge} active={isFocused} />
       </View>
 
-      {isPending ? (
+      {offlinePending ? (
+        <ThemedText themeColor="textSecondary">{OFFLINE_MESSAGE}</ThemedText>
+      ) : isPending ? (
         <ActivityIndicator style={styles.loading} />
       ) : price ? (
         <View style={styles.priceBlock}>

@@ -56,16 +56,26 @@ export function formatQuantity(quintals: string, kg: string) {
   return `${quintals} ${unit} (${formatPricePerKg(kg)} kg)`;
 }
 
+const wholeRupeeFormatter = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 });
+
 /** Whole rupees with Indian digit grouping, e.g. ₹1,23,456. */
 export function formatRupees(amount: number) {
-  return `₹${new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 }).format(Math.round(amount))}`;
+  return `₹${wholeRupeeFormatter.format(Math.round(amount))}`;
 }
 
-/** An exact rupee amount from the API (a decimal string), with paise only when there are any: ₹1,27,750 or ₹30,314.87. */
+/** An exact rupee amount from the API (a decimal string), rounded half-up to paise when needed: ₹1,27,750 or ₹30,314.87. */
 export function formatRupeeAmount(value: string) {
-  const [whole, fraction = ""] = value.split(".");
-  const paise = fraction.padEnd(2, "0").slice(0, 2);
-  return `₹${new Intl.NumberFormat("en-IN").format(Number(whole))}${paise === "00" ? "" : `.${paise}`}`;
+  const trimmed = value.trim();
+  const negative = trimmed.startsWith("-");
+  const unsigned = negative ? trimmed.slice(1) : trimmed;
+  const [wholeRaw = "0", fraction = ""] = unsigned.split(".");
+  let totalPaise = BigInt(wholeRaw || "0") * 100n + BigInt(fraction.padEnd(2, "0").slice(0, 2));
+  if (fraction.length > 2 && Number(fraction[2]) >= 5) {
+    totalPaise += 1n;
+  }
+  const rupees = totalPaise / 100n;
+  const paise = (totalPaise % 100n).toString().padStart(2, "0");
+  return `${negative ? "-" : ""}₹${wholeRupeeFormatter.format(Number(rupees))}${paise === "00" ? "" : `.${paise}`}`;
 }
 
 /** Today's date in India as ISO `YYYY-MM-DD`, matching the API's business date. */
@@ -180,15 +190,20 @@ export function dealStage(quote: FarmerOffer): DealStage {
   return "awaiting_schedule";
 }
 
-/** Accepted deals not yet fully paid, plus ones paid off in the last few days, newest first. */
+/** Accepted deals not yet fully paid, plus ones paid off in the last few IST days, newest first. */
 export function findActiveDeals(quotes: FarmerOffer[] | undefined) {
-  const cutoff = Date.now() - PAID_DEAL_HOME_DAYS * 24 * 60 * 60 * 1000;
+  const todayIso = todayInIndia();
+  const todayMs = Date.parse(`${todayIso}T00:00:00Z`);
   return (quotes ?? []).filter((quote) => {
     if (quote.status !== "accepted" || quote.dealId === null) return false;
     if (quote.dealStatus === "open") return true;
     // Payments come newest first; a completed deal always has at least one.
     const lastPaidOn = quote.payments[0]?.paidOn;
-    return quote.dealStatus === "completed" && lastPaidOn !== undefined && new Date(lastPaidOn).getTime() >= cutoff;
+    if (quote.dealStatus !== "completed" || !lastPaidOn) return false;
+    const paidMs = Date.parse(`${lastPaidOn}T00:00:00Z`);
+    if (!Number.isFinite(paidMs)) return false;
+    const daysAgo = Math.round((todayMs - paidMs) / 86_400_000);
+    return daysAgo <= PAID_DEAL_HOME_DAYS;
   });
 }
 
@@ -252,12 +267,20 @@ export async function uploadFarmerAvatar(
     if (cookie) headers.Cookie = cookie;
   }
 
-  const response = await fetch(`${API_BASE_URL}/api/farmer/avatar`, {
-    method: "POST",
-    body: formData,
-    headers,
-    credentials: Platform.OS === "web" ? "include" : "omit",
-  });
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 30_000);
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}/api/farmer/avatar`, {
+      method: "POST",
+      body: formData,
+      headers,
+      credentials: Platform.OS === "web" ? "include" : "omit",
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timeout);
+  }
 
   const data = (await response.json().catch(() => null)) as
     | Success<"/api/farmer/avatar", "post">
@@ -390,11 +413,28 @@ export type IfscBranch = { bank: string; branch: string; city: string | null };
  * Looks up the bank and branch for an IFSC in Razorpay's free public directory.
  * Only the IFSC (a public branch code) is sent. Returns null for an unknown code.
  */
-export async function lookupIfsc(ifsc: string): Promise<IfscBranch | null> {
-  const response = await fetch(`https://ifsc.razorpay.com/${encodeURIComponent(ifsc)}`);
-  if (response.status === 404) return null;
-  if (!response.ok) throw new Error("IFSC lookup failed.");
-  const data = (await response.json()) as { BANK?: string; BRANCH?: string; CITY?: string };
-  if (!data.BANK || !data.BRANCH) return null;
-  return { bank: data.BANK, branch: data.BRANCH, city: data.CITY ?? null };
+export async function lookupIfsc(ifsc: string, externalSignal?: AbortSignal): Promise<IfscBranch | null> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 6_000);
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      clearTimeout(timeout);
+      throw new Error("IFSC lookup cancelled.");
+    }
+    externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+  }
+  try {
+    const response = await fetch(`https://ifsc.razorpay.com/${encodeURIComponent(ifsc)}`, {
+      signal: controller.signal,
+    });
+    if (response.status === 404) return null;
+    if (!response.ok) throw new Error("IFSC lookup failed.");
+    const data = (await response.json()) as { BANK?: string; BRANCH?: string; CITY?: string };
+    if (!data.BANK || !data.BRANCH) return null;
+    return { bank: data.BANK, branch: data.BRANCH, city: data.CITY ?? null };
+  } finally {
+    clearTimeout(timeout);
+    externalSignal?.removeEventListener("abort", onExternalAbort);
+  }
 }

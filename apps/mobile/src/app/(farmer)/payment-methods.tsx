@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Fragment, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
+import { Fragment, useEffect, useRef, useState } from "react";
+import { ActivityIndicator, AppState, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { router } from "expo-router";
 import {
   KeyboardAwareScrollView,
@@ -20,10 +20,11 @@ import {
   type BankAccountValues,
 } from "@/components/bank-account-fields";
 import { FormError, hasErrors, useScrollToField, type FieldErrors } from "@/components/form-errors";
+import { AppBottomSheet } from "@/components/ui/bottom-sheet";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { FORM_KEYBOARD_BOTTOM_OFFSET, FormKeyboardToolbar } from "@/components/ui/form-keyboard-toolbar";
+import { FORM_KEYBOARD_BOTTOM_OFFSET } from "@/components/ui/form-keyboard-toolbar";
 import { Icon } from "@/components/ui/icon";
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
@@ -40,18 +41,24 @@ import {
 } from "@/lib/farmbridge-api";
 import { actionErrorMessage, bankAccountsQuery, loadState, queryKeys } from "@/lib/queries";
 
-/** Which account form is open: a new one, an existing one, or none. */
-type Editing = { id: "new" | string; value: BankAccountValues; saved: BankAccount | null } | null;
+const BANK_SHEET_DETENTS = ["88%"] as const;
+
+/** Which account is loaded in the form sheet: a new one or an existing one. */
+type Editing = { id: "new" | string; value: BankAccountValues; saved: BankAccount | null };
 
 export default function PaymentMethodsScreen() {
   const insets = useSafeAreaInsets();
   const theme = useTheme();
   const queryClient = useQueryClient();
-  const scrollRef = useRef<KeyboardAwareScrollViewRef>(null);
-  const { fieldRef, scrollToFirst } = useScrollToField(scrollRef);
-  const [editing, setEditing] = useState<Editing>(null);
-  // A failed save, default or removal; field problems are shown under each field instead.
-  const [error, setError] = useState<string | null>(null);
+  const sheetScrollRef = useRef<KeyboardAwareScrollViewRef>(null);
+  const { fieldRef, scrollToFirst } = useScrollToField(sheetScrollRef);
+
+  // Kept populated after the sheet closes so its title and fields don't blank out mid-animation.
+  const [editing, setEditing] = useState<Editing | null>(null);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  // Separate page-level errors (default/remove) from save errors shown inside the sheet.
+  const [listError, setListError] = useState<string | null>(null);
+  const [sheetError, setSheetError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors<BankAccountField>>({});
 
   // Shared with Profile and the quote form: a change here shows up everywhere.
@@ -60,34 +67,80 @@ export default function PaymentMethodsScreen() {
   const accounts = accountsResult.data?.accounts ?? [];
   const { loading, error: loadError } = loadState(accountsResult);
 
-  // The bank and branch for the IFSC being typed in the open form.
-  const branch = useIfscBranch(editing?.value.ifsc ?? "", editing?.saved);
+  // The bank and branch for the IFSC being typed in the open form sheet.
+  const branch = useIfscBranch(sheetOpen ? (editing?.value.ifsc ?? "") : "", editing?.saved);
 
   // One mutation for every action (add, edit, make default, remove): they all change the
-  // same list, and only one runs at a time. `id` drives which row shows "Saving…".
+  // same list, and only one runs at a time. `id` drives which row or sheet button shows "Saving…".
   const accountMutation = useMutation({
-    mutationFn: ({ action }: { id: string; action: () => Promise<unknown> }) => action(),
+    mutationFn: ({ action }: { id: string; kind: "save" | "default" | "remove"; action: () => Promise<unknown> }) => action(),
     // Pending until the list has refetched, so the busy state never clears onto an old list.
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.bankAccounts }),
   });
-  const busyId = accountMutation.isPending ? accountMutation.variables.id : null;
-  const locked = busyId !== null || editing !== null;
+  const busy = accountMutation.isPending ? { id: accountMutation.variables.id, kind: accountMutation.variables.kind } : null;
+  const busyId = busy?.id ?? null;
+  const savingSheet = sheetOpen && editing !== null && busy?.id === editing.id && busy.kind === "save";
 
-  async function run(id: string, action: () => Promise<unknown>) {
-    setError(null);
+  async function run(
+    id: string,
+    kind: "save" | "default" | "remove",
+    action: () => Promise<unknown>,
+    onError: (message: string | null) => void,
+  ) {
+    onError(null);
     try {
-      await accountMutation.mutateAsync({ id, action });
+      await accountMutation.mutateAsync({ id, kind, action });
       return true;
     } catch (err) {
-      setError(actionErrorMessage(err, "Something went wrong. Try again."));
+      onError(actionErrorMessage(err, "Something went wrong. Try again."));
       return false;
     }
   }
 
-  function startEditing(next: Editing) {
-    setError(null);
+  function clearSensitiveFields() {
+    setEditing((current) =>
+      current
+        ? {
+            ...current,
+            value: {
+              ...current.value,
+              accountNumber: "",
+              confirmAccountNumber: "",
+            },
+          }
+        : null,
+    );
+  }
+
+  // Never keep plaintext account numbers sitting in state once the sheet is closed
+  // or when the app is backgrounded.
+  useEffect(() => {
+    if (sheetOpen || !editing) return;
+    const timer = setTimeout(() => setEditing(null), 350);
+    return () => clearTimeout(timer);
+  }, [sheetOpen, editing]);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state !== "active") {
+        clearSensitiveFields();
+      }
+    });
+    return () => sub.remove();
+  }, []);
+
+  function openSheet(next: Editing) {
+    setListError(null);
+    setSheetError(null);
     setFieldErrors({});
     setEditing(next);
+    setSheetOpen(true);
+  }
+
+  function closeSheet() {
+    if (savingSheet) return;
+    clearSensitiveFields();
+    setSheetOpen(false);
   }
 
   async function saveEditing() {
@@ -99,64 +152,40 @@ export default function PaymentMethodsScreen() {
       return;
     }
     const input = toBankAccountInput(editing.value, branch);
-    const ok = await run(editing.id, () =>
-      editing.id === "new" ? createBankAccount(input) : updateBankAccount(editing.id, input),
+    const ok = await run(
+      editing.id,
+      "save",
+      () => (editing.id === "new" ? createBankAccount(input) : updateBankAccount(editing.id, input)),
+      setSheetError,
     );
-    if (ok) setEditing(null);
+    if (ok) {
+      clearSensitiveFields();
+      setSheetOpen(false);
+    }
   }
 
   // Kept after the dialog closes, so the title doesn't change while it animates away.
   const [removeTarget, setRemoveTarget] = useState<BankAccount | null>(null);
   const [confirmingRemove, setConfirmingRemove] = useState(false);
 
-  const accountForm = editing ? (
-    <View style={styles.formBox}>
-      <BankAccountFields
-        value={editing.value}
-        onChange={(value, changed) => {
-          setEditing({ ...editing, value });
-          setFieldErrors((current) => ({ ...current, [changed]: undefined }));
-        }}
-        errors={fieldErrors}
-        ifscHint={branch.hint}
-        savedLast4={editing.saved?.accountNumberLast4}
-        disabled={busyId !== null}
-        fieldRef={fieldRef}
-      />
-      <FormError message={error} />
-      <View style={styles.formActions}>
-        <Button
-          label="Cancel"
-          variant="outline"
-          style={styles.flex}
-          disabled={busyId !== null}
-          onPress={() => startEditing(null)}
-        />
-        <Button
-          label="Save account"
-          style={styles.flex}
-          loading={busyId === editing.id}
-          onPress={() => void saveEditing()}
-        />
-      </View>
-    </View>
-  ) : null;
+  const isNew = editing?.id === "new";
 
   return (
     <ThemedView style={styles.screen}>
-      {/* Scrolls the focused field above the keyboard and the toolbar on top of it. */}
-      <KeyboardAwareScrollView
-        ref={scrollRef}
+      <ScrollView
         style={styles.screen}
-        bottomOffset={FORM_KEYBOARD_BOTTOM_OFFSET}
         contentContainerStyle={[
           styles.content,
           { paddingTop: insets.top + Space.four, paddingBottom: insets.bottom + Space.seven },
         ]}
-        keyboardShouldPersistTaps="handled"
       >
         <View style={styles.topline}>
-          <Pressable accessibilityRole="button" hitSlop={10} onPress={() => router.back()} style={styles.backButton}>
+          <Pressable
+            accessibilityRole="button"
+            hitSlop={10}
+            onPress={() => (router.canGoBack() ? router.back() : router.replace("/profile"))}
+            style={styles.backButton}
+          >
             <ThemedText type="smallBold">← Profile</ThemedText>
           </Pressable>
           <ThemedText type="label" themeColor="textSecondary">
@@ -184,98 +213,143 @@ export default function PaymentMethodsScreen() {
               SAVED BANK ACCOUNTS
             </ThemedText>
 
-            {accounts.length === 0 && editing?.id !== "new" ? (
+            {accounts.length === 0 ? (
               <Card>
                 <ThemedText themeColor="textSecondary">
                   No bank accounts yet. Add one here, or add it on your next quote and we&apos;ll save it.
                 </ThemedText>
               </Card>
-            ) : null}
-
-            {accounts.length > 0 ? (
+            ) : (
               <Card style={styles.list}>
                 {accounts.map((account, index) => (
                   <Fragment key={account.id}>
                     {index > 0 ? <View style={[styles.divider, { backgroundColor: theme.border }]} /> : null}
-                    {editing?.id === account.id ? (
-                      <View style={styles.rowPadding}>{accountForm}</View>
-                    ) : (
-                      <View style={[styles.accountRow, styles.rowPadding]}>
-                        <View style={styles.rowIcon}>
-                          <Icon name="rupee" size={22} color={theme.text} />
-                        </View>
-                        <View style={styles.rowBody}>
-                          <View style={styles.rowTitle}>
-                            <ThemedText type="smallBold">{account.label}</ThemedText>
-                            {account.isDefault ? (
-                              <ThemedText type="label" themeColor="textSecondary">
-                                DEFAULT
-                              </ThemedText>
-                            ) : null}
-                          </View>
-                          <ThemedText type="small" themeColor="textSecondary">
-                            {account.accountHolderName}
-                          </ThemedText>
-                          <AccountNumber bankDetailId={account.id} last4={account.accountNumberLast4} />
-                          <ThemedText type="small" themeColor="textSecondary">
-                            {[account.bankName, account.ifsc].filter(Boolean).join(" · ")}
-                          </ThemedText>
-                          {account.upiId ? (
-                            <ThemedText type="small" themeColor="textSecondary">
-                              UPI {account.upiId}
+                    <View style={[styles.accountRow, styles.rowPadding]}>
+                      <View style={styles.rowIcon}>
+                        <Icon name="rupee" size={22} color={theme.text} />
+                      </View>
+                      <View style={styles.rowBody}>
+                        <View style={styles.rowTitle}>
+                          <ThemedText type="smallBold" style={styles.rowLabel}>{account.label}</ThemedText>
+                          {account.isDefault ? (
+                            <ThemedText type="label" themeColor="textSecondary">
+                              DEFAULT
                             </ThemedText>
                           ) : null}
-                          <View style={styles.actions}>
+                        </View>
+                        <ThemedText type="small" themeColor="textSecondary">
+                          {account.accountHolderName}
+                        </ThemedText>
+                        <AccountNumber bankDetailId={account.id} last4={account.accountNumberLast4} />
+                        <ThemedText type="small" themeColor="textSecondary">
+                          {[account.bankName, account.ifsc].filter(Boolean).join(" · ")}
+                        </ThemedText>
+                        {account.upiId ? (
+                          <ThemedText type="small" themeColor="textSecondary">
+                            UPI {account.upiId}
+                          </ThemedText>
+                        ) : null}
+                        <View style={styles.actions}>
+                          <TextAction
+                            label="EDIT"
+                            disabled={busyId !== null}
+                            onPress={() =>
+                              openSheet({ id: account.id, value: bankAccountToValues(account), saved: account })
+                            }
+                          />
+                          {!account.isDefault ? (
                             <TextAction
-                              label="EDIT"
-                              disabled={locked}
+                              label={busy?.id === account.id && busy.kind === "default" ? "SAVING…" : "MAKE DEFAULT"}
+                              disabled={busyId !== null}
                               onPress={() =>
-                                startEditing({ id: account.id, value: bankAccountToValues(account), saved: account })
+                                void run(account.id, "default", () => setDefaultBankAccount(account.id), setListError)
                               }
                             />
-                            {!account.isDefault ? (
-                              <TextAction
-                                label={busyId === account.id ? "SAVING…" : "MAKE DEFAULT"}
-                                disabled={locked}
-                                onPress={() => void run(account.id, () => setDefaultBankAccount(account.id))}
-                              />
-                            ) : null}
-                            <TextAction
-                              label="REMOVE"
-                              disabled={locked}
-                              onPress={() => {
-                                setRemoveTarget(account);
-                                setConfirmingRemove(true);
-                              }}
-                            />
-                          </View>
+                          ) : null}
+                          <TextAction
+                            label={busy?.id === account.id && busy.kind === "remove" ? "REMOVING…" : "REMOVE"}
+                            destructive
+                            disabled={busyId !== null}
+                            onPress={() => {
+                              setRemoveTarget(account);
+                              setConfirmingRemove(true);
+                            }}
+                          />
                         </View>
                       </View>
-                    )}
+                    </View>
                   </Fragment>
                 ))}
               </Card>
-            ) : null}
+            )}
 
-            {editing?.id === "new" ? (
-              <Card>{accountForm}</Card>
-            ) : accounts.length < MAX_BANK_ACCOUNTS ? (
+            {accounts.length < MAX_BANK_ACCOUNTS ? (
               <Button
                 label="+ Add bank account"
                 variant="outline"
-                disabled={locked}
+                disabled={busyId !== null}
                 onPress={() =>
-                  startEditing({ id: "new", value: emptyBankAccount(accounts.length === 0), saved: null })
+                  openSheet({ id: "new", value: emptyBankAccount(accounts.length === 0), saved: null })
                 }
               />
             ) : null}
 
-            {/* While a form is open its own errors show above its buttons. */}
-            {editing ? null : <FormError message={error} />}
+            <FormError message={listError} />
           </View>
         )}
-      </KeyboardAwareScrollView>
-      <FormKeyboardToolbar />
+      </ScrollView>
+
+      <AppBottomSheet
+        open={sheetOpen}
+        onClose={closeSheet}
+        dismissible={!savingSheet}
+        title={isNew ? "Add bank account" : "Edit bank account"}
+        subtitle="Check your account number and IFSC against your passbook."
+        detents={BANK_SHEET_DETENTS}
+        keyboardToolbar
+        footer={
+          <View style={styles.formActions}>
+            <Button
+              label="Cancel"
+              variant="outline"
+              style={styles.flex}
+              disabled={savingSheet}
+              onPress={closeSheet}
+            />
+            <Button
+              label="Save account"
+              style={styles.flex}
+              loading={savingSheet}
+              onPress={() => void saveEditing()}
+            />
+          </View>
+        }
+      >
+        {editing ? (
+          <KeyboardAwareScrollView
+            ref={sheetScrollRef}
+            style={styles.screen}
+            bottomOffset={FORM_KEYBOARD_BOTTOM_OFFSET}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={styles.sheetBody}
+          >
+            <BankAccountFields
+              value={editing.value}
+              onChange={(value, changed) => {
+                setEditing({ ...editing, value });
+                setFieldErrors((current) => ({ ...current, [changed]: undefined }));
+              }}
+              errors={fieldErrors}
+              ifscHint={branch.hint}
+              savedLast4={editing.saved?.accountNumberLast4}
+              disabled={savingSheet}
+              fieldRef={fieldRef}
+            />
+            <FormError message={sheetError} />
+          </KeyboardAwareScrollView>
+        ) : null}
+      </AppBottomSheet>
+
       <ConfirmDialog
         visible={confirmingRemove}
         title={`Remove "${removeTarget?.label ?? ""}"?`}
@@ -285,24 +359,36 @@ export default function PaymentMethodsScreen() {
         destructive
         onClose={() => setConfirmingRemove(false)}
         onConfirm={() => {
-          if (removeTarget) void run(removeTarget.id, () => removeBankAccount(removeTarget.id));
+          if (removeTarget) {
+            void run(removeTarget.id, "remove", () => removeBankAccount(removeTarget.id), setListError);
+          }
         }}
       />
     </ThemedView>
   );
 }
 
-function TextAction({ label, onPress, disabled }: { label: string; onPress: () => void; disabled?: boolean }) {
+function TextAction({
+  label,
+  onPress,
+  disabled,
+  destructive = false,
+}: {
+  label: string;
+  onPress: () => void;
+  disabled?: boolean;
+  destructive?: boolean;
+}) {
   const theme = useTheme();
   return (
     <Pressable
       accessibilityRole="button"
       onPress={onPress}
       disabled={disabled}
-      hitSlop={6}
+      hitSlop={4}
       style={[styles.textAction, disabled && styles.disabled]}
     >
-      <ThemedText type="smallBold" style={{ color: theme.accent }}>
+      <ThemedText type="smallBold" style={{ color: destructive ? theme.danger : theme.accent }}>
         {label}
       </ThemedText>
     </Pressable>
@@ -323,10 +409,16 @@ const styles = StyleSheet.create({
   rowIcon: { paddingTop: 1 },
   rowBody: { flex: 1, gap: Space.half },
   rowTitle: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: Space.two },
+  rowLabel: { flexShrink: 1 },
   actions: { flexDirection: "row", flexWrap: "wrap", gap: Space.four, marginTop: Space.two },
-  textAction: { paddingVertical: Space.half },
+  textAction: { minHeight: 44, justifyContent: "center" },
   disabled: { opacity: 0.4 },
   formBox: { gap: Space.four },
+  sheetBody: {
+    paddingHorizontal: Space.page,
+    paddingVertical: Space.four,
+    gap: Space.four,
+  },
   formActions: { flexDirection: "row", gap: Space.three },
   flex: { flex: 1 },
 });

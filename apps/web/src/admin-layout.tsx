@@ -51,24 +51,28 @@ export function AdminLayout() {
             </span>
             <span className="hidden sm:inline">farmbridge</span>
           </Link>
-          <nav className="flex min-w-0 items-center gap-1 overflow-x-auto" aria-label="Admin sections">
-            <Link to="/" className={navLinkClass} activeOptions={{ exact: true }}>
+          <nav
+            className="flex min-w-0 items-center gap-1 overflow-x-auto"
+            aria-label="Admin sections"
+            data-cuelume-emphasis="subtle"
+          >
+            <Link to="/" className={navLinkClass} activeOptions={{ exact: true }} data-cuelume-navigate="">
               Today
             </Link>
-            <Link to="/quotes" className={navLinkClass}>
+            <Link to="/quotes" className={navLinkClass} data-cuelume-navigate="">
               Quotes
               <PendingQuotesBadge />
             </Link>
-            <Link to="/deals" className={navLinkClass}>
+            <Link to="/deals" className={navLinkClass} data-cuelume-navigate="">
               Deals
             </Link>
-            <Link to="/dispatch" className={navLinkClass}>
+            <Link to="/dispatch" className={navLinkClass} data-cuelume-navigate="">
               Dispatch
             </Link>
-            <Link to="/farmers" className={navLinkClass}>
+            <Link to="/farmers" className={navLinkClass} data-cuelume-navigate="">
               Farmers
             </Link>
-            <Link to="/audit" className={navLinkClass}>
+            <Link to="/audit" className={navLinkClass} data-cuelume-navigate="">
               Audit log
             </Link>
           </nav>

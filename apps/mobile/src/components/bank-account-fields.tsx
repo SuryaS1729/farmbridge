@@ -1,9 +1,12 @@
 import { queryOptions, useQuery } from "@tanstack/react-query";
-import { StyleSheet, View, type HostInstance } from "react-native";
+import { useState } from "react";
+import { Pressable, StyleSheet, View, type HostInstance } from "react-native";
 
 import type { FieldErrors } from "@/components/form-errors";
 import { InputField } from "@/components/ui/input-field";
+import { ThemedText } from "@/components/themed-text";
 import { Space } from "@/constants/theme";
+import { useTheme } from "@/hooks/use-theme";
 import { lookupIfsc, type BankAccount, type BankAccountInput } from "@/lib/farmbridge-api";
 
 // IFSC is 4 letters, a zero, then 6 letters or digits. UPI IDs look like name@bank.
@@ -58,7 +61,9 @@ export function validateBankAccount(values: BankAccountValues): FieldErrors<Bank
     accountHolderName:
       values.accountHolderName.trim().length < 2
         ? "Enter the name exactly as it appears on the bank account."
-        : undefined,
+        : values.accountHolderName.trim().length > 100
+          ? "Keep the name to 100 characters or fewer."
+          : undefined,
     accountNumber: !/^\d{9,18}$/.test(values.accountNumber) ? "Account numbers have 9 to 18 digits." : undefined,
     confirmAccountNumber:
       values.confirmAccountNumber !== values.accountNumber ? "The two account numbers don't match." : undefined,
@@ -71,11 +76,11 @@ export function validateBankAccount(values: BankAccountValues): FieldErrors<Bank
 }
 
 /** The bank and branch for an IFSC. Shared by the form, the save and the account picker. */
-export function ifscQuery(ifsc: string) {
+export function ifscQuery(ifsc: string, enabled = true) {
   return queryOptions({
     queryKey: ["ifsc", ifsc],
-    queryFn: () => lookupIfsc(ifsc),
-    enabled: IFSC_PATTERN.test(ifsc),
+    queryFn: ({ signal }) => lookupIfsc(ifsc, signal),
+    enabled: enabled && IFSC_PATTERN.test(ifsc),
     staleTime: Infinity,
     retry: 1,
   });
@@ -88,16 +93,18 @@ export function ifscQuery(ifsc: string) {
  */
 export function useIfscBranch(ifsc: string, saved?: Pick<BankAccount, "ifsc" | "bankName" | "branchName"> | null) {
   const complete = IFSC_PATTERN.test(ifsc);
-  const branch = useQuery(ifscQuery(ifsc));
+  const alreadyKnown = Boolean(saved && saved.ifsc === ifsc && saved.bankName && saved.branchName);
+  const branch = useQuery(ifscQuery(ifsc, !alreadyKnown));
   const keepSaved = saved?.ifsc === ifsc && !branch.data;
   const bankName = branch.data?.bank ?? (keepSaved ? saved.bankName : null);
   const branchName = branch.data?.branch ?? (keepSaved ? saved.branchName : null);
 
   let hint = "11 characters, printed on your passbook or cheque.";
   if (complete) {
-    if (branch.isFetching) hint = "Finding your branch…";
+    if (!alreadyKnown && branch.isFetching) hint = "Finding your branch…";
     else if (bankName && branchName) hint = `${bankName}, ${branchName}`;
     else if (branch.data === null) hint = "We couldn't find this IFSC. Check it on your passbook.";
+    else if (branch.isError) hint = "Couldn't look up this IFSC right now — you can still save.";
   }
   return { bankName, branchName, hint };
 }
@@ -115,8 +122,8 @@ export function toBankAccountInput(
     accountHolderName: values.accountHolderName.trim(),
     accountNumber: values.accountNumber,
     ifsc: values.ifsc,
-    bankName: branch.bankName,
-    branchName: branch.branchName,
+    bankName: branch.bankName ? branch.bankName.trim().slice(0, 100) : null,
+    branchName: branch.branchName ? branch.branchName.trim().slice(0, 100) : null,
     upiId: values.upiId.trim() || null,
   };
 }
@@ -144,6 +151,8 @@ export function BankAccountFields({
   /** Scroll targets for the first error, keyed by field. */
   fieldRef?: (key: BankAccountField) => (node: HostInstance | null) => void;
 }) {
+  const theme = useTheme();
+  const [hideAccountNumber, setHideAccountNumber] = useState(true);
   const set = (field: BankAccountField, text: string) => onChange({ ...value, [field]: text }, field);
 
   return (
@@ -164,10 +173,21 @@ export function BankAccountFields({
         placeholder="As printed on your passbook"
         error={errors.accountHolderName}
         fieldRef={fieldRef?.("accountHolderName")}
-        inputProps={{ autoCapitalize: "words", editable: !disabled }}
+        inputProps={{ autoCapitalize: "words", maxLength: 100, editable: !disabled }}
       />
       <InputField
         label="ACCOUNT NUMBER"
+        accessory={
+          <Pressable
+            accessibilityRole="button"
+            hitSlop={8}
+            onPress={() => setHideAccountNumber((current) => !current)}
+          >
+            <ThemedText type="smallBold" style={{ color: theme.accent }}>
+              {hideAccountNumber ? "Show" : "Hide"}
+            </ThemedText>
+          </Pressable>
+        }
         value={value.accountNumber}
         onChangeText={(text) => set("accountNumber", text.replace(/\D/g, ""))}
         placeholder="000123456789"
@@ -175,7 +195,14 @@ export function BankAccountFields({
         hint={savedLast4 ? `Type the full number. The saved one ends in ${savedLast4}.` : undefined}
         error={errors.accountNumber}
         fieldRef={fieldRef?.("accountNumber")}
-        inputProps={{ maxLength: 18, secureTextEntry: true, editable: !disabled }}
+        inputProps={{
+          maxLength: 18,
+          secureTextEntry: hideAccountNumber,
+          autoComplete: "off",
+          textContentType: "none",
+          importantForAutofill: "no",
+          editable: !disabled,
+        }}
       />
       {/* Shown in plain digits so it can be checked against the passbook. */}
       <InputField

@@ -6,7 +6,10 @@
     "@better-auth/expo": "1.7.12",
     "@expo/ui": "~58.0.29",
     "@shopify/react-native-skia": "2.14.0",
+    "@swmansion/react-native-bottom-sheet": "^1.1.1",
+    "@tanstack/query-sync-storage-persister": "^5.108.7",
     "@tanstack/react-query": "^5.107.2",
+    "@tanstack/react-query-persist-client": "^5.108.7",
     "better-auth": "1.7.12",
     "expo": "~58.0.26",
     "expo-application": "^58.1.2",
@@ -34,6 +37,7 @@
     "react-native": "0.88.1",
     "react-native-gesture-handler": "~3.3.0",
     "react-native-keyboard-controller": "1.22.7",
+    "react-native-mmkv": "^4.3.2",
     "react-native-nitro-image": "^0.15.2",
     "react-native-nitro-modules": "^0.37.2",
     "react-native-otp-entry": "^1.8.6",
@@ -60,6 +64,7 @@
     "ios": "expo run:ios",
     "web": "expo start --web",
     "lint": "expo lint",
+    "check-types": "tsc --noEmit",
     "api-types": "openapi-typescript ../api/openapi.json -o src/lib/api-types.ts"
   },
   "private": true

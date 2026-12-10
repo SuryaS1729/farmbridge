@@ -1,19 +1,34 @@
 import DateTimePicker from "@expo/ui/community/datetime-picker";
-import { useState } from "react";
+import { createElement, useEffect, useState } from "react";
 import { Platform, Pressable, StyleSheet, View, type HostInstance } from "react-native";
 
 import { FieldError } from "@/components/form-errors";
 import { ThemedText } from "@/components/themed-text";
+import { AppBottomSheet } from "@/components/ui/bottom-sheet";
+import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Radius, Space } from "@/constants/theme";
 import { useColorScheme } from "@/hooks/use-color-scheme";
 import { useTheme } from "@/hooks/use-theme";
 import { formatDateForIndia } from "@/lib/farmbridge-api";
 
-/** `YYYY-MM-DD` as a local Date at midnight, which is what the picker works in. */
-function isoToLocalDate(iso: string) {
-  const [year, month, day] = iso.split("-").map(Number);
-  return new Date(year, month - 1, day);
+/** `YYYY-MM-DD` as a local Date at midnight, or undefined if malformed. */
+function isoToLocalDate(iso: string): Date | undefined {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso.trim());
+  if (!match) return undefined;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(year, month - 1, day);
+  if (
+    !Number.isFinite(date.getTime()) ||
+    date.getFullYear() !== year ||
+    date.getMonth() !== month - 1 ||
+    date.getDate() !== day
+  ) {
+    return undefined;
+  }
+  return date;
 }
 
 /** The picked Date's local calendar day as `YYYY-MM-DD`. */
@@ -97,13 +112,14 @@ export function DateField({
 
 /**
  * The phone's own date picker, shown while `open`: Android's Material dialog, or on iOS a
- * calendar where this is placed. Picking a day calls onChoose (ISO `YYYY-MM-DD`); the parent
- * closes it. Android's Cancel calls onClose.
+ * calendar in a bottom sheet so it never pushes the form below it off-screen.
+ * Picking a day calls onChoose (ISO `YYYY-MM-DD`); the parent closes it.
  */
 export function DatePicker({
   open,
   value,
   minimumDate,
+  title = "Choose a date",
   onChoose,
   onClose,
 }: {
@@ -112,26 +128,36 @@ export function DatePicker({
   value: string;
   /** ISO `YYYY-MM-DD`; earlier days can't be picked. */
   minimumDate?: string;
+  /** Sheet title on iOS and web. */
+  title?: string;
   onChoose: (iso: string) => void;
   onClose: () => void;
 }) {
   const theme = useTheme();
   const scheme = useColorScheme();
-  if (!open) return null;
 
   const minimum = minimumDate ? isoToLocalDate(minimumDate) : undefined;
   // The picker needs a date to start from: the chosen one, else the earliest allowed, else today.
-  const pickerValue = value ? isoToLocalDate(value) : minimum ?? new Date();
+  const initialDate = (value ? isoToLocalDate(value) : undefined) ?? minimum ?? new Date();
+  const [draftDate, setDraftDate] = useState<Date>(initialDate);
+
+  // Sync the draft date each time the sheet opens so it always reflects the latest prop.
+  useEffect(() => {
+    if (!open) return;
+    setDraftDate((value ? isoToLocalDate(value) : undefined) ?? (minimumDate ? isoToLocalDate(minimumDate) : undefined) ?? new Date());
+  }, [open, value, minimumDate]);
 
   if (Platform.OS === "android") {
+    if (!open) return null;
     // Opens as a dialog when mounted; unmounting on choose or cancel closes it.
     return (
       <DateTimePicker
-        value={pickerValue}
+        value={initialDate}
         mode="date"
         presentation="dialog"
         minimumDate={minimum}
         accentColor={theme.accent}
+        themeVariant={scheme === "dark" ? "dark" : "light"}
         positiveButton={{ label: "Choose" }}
         negativeButton={{ label: "Cancel" }}
         onValueChange={(_event, date) => onChoose(localDateToIso(date))}
@@ -140,19 +166,72 @@ export function DatePicker({
     );
   }
 
-  // An inline calendar; tapping a day picks it and the parent closes the calendar.
+  if (Platform.OS === "web") {
+    const draftIso = localDateToIso(draftDate);
+    return (
+      <AppBottomSheet
+        open={open}
+        onClose={onClose}
+        title={title}
+        footer={
+          <Button
+            label="Choose date"
+            onPress={() => onChoose(draftIso)}
+          />
+        }
+      >
+        <View style={styles.webPicker}>
+          {createElement("input", {
+            type: "date",
+            value: draftIso,
+            min: minimumDate,
+            onChange: (event: { target: { value: string } }) => {
+              const parsed = isoToLocalDate(event.target.value);
+              if (parsed) setDraftDate(parsed);
+            },
+            style: {
+              width: "100%",
+              minHeight: 48,
+              padding: "10px 12px",
+              fontSize: 17,
+              borderRadius: Radius.control,
+              border: `1px solid ${theme.border}`,
+              backgroundColor: theme.backgroundElement,
+              color: theme.text,
+              colorScheme: scheme === "dark" ? "dark" : "light",
+            },
+          })}
+        </View>
+      </AppBottomSheet>
+    );
+  }
+
+  // On iOS, present the inline calendar inside a bottom sheet with an explicit confirm button.
+  // Confirming on button press lets the farmer browse months/years and pick the pre-selected day.
   return (
-    <View style={[styles.calendar, { borderColor: theme.border, backgroundColor: theme.backgroundElement }]}>
-      <DateTimePicker
-        value={pickerValue}
-        mode="date"
-        display="inline"
-        minimumDate={minimum}
-        accentColor={theme.accent}
-        themeVariant={scheme === "dark" ? "dark" : "light"}
-        onValueChange={(_event, date) => onChoose(localDateToIso(date))}
-      />
-    </View>
+    <AppBottomSheet
+      open={open}
+      onClose={onClose}
+      title={title}
+      footer={
+        <Button
+          label={`Choose ${formatDateForIndia(localDateToIso(draftDate))}`}
+          onPress={() => onChoose(localDateToIso(draftDate))}
+        />
+      }
+    >
+      <View style={styles.sheetCalendar}>
+        <DateTimePicker
+          value={draftDate}
+          mode="date"
+          display="inline"
+          minimumDate={minimum}
+          accentColor={theme.accent}
+          themeVariant={scheme === "dark" ? "dark" : "light"}
+          onValueChange={(_event, date) => setDraftDate(date)}
+        />
+      </View>
+    </AppBottomSheet>
   );
 }
 
@@ -170,9 +249,12 @@ const styles = StyleSheet.create({
   },
   value: { fontSize: 17 },
   pressed: { opacity: 0.7 },
-  calendar: {
-    borderWidth: 1,
-    borderRadius: Radius.control,
-    padding: Space.two,
+  sheetCalendar: {
+    paddingHorizontal: Space.three,
+    paddingBottom: Space.two,
+  },
+  webPicker: {
+    paddingHorizontal: Space.page,
+    paddingVertical: Space.four,
   },
 });

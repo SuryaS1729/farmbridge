@@ -1,3 +1,4 @@
+import { useIsScreenFocused as useIsFocused } from "@/hooks/use-screen-focused";
 import { useQuery } from "@tanstack/react-query";
 import { router } from "expo-router";
 import { useState } from "react";
@@ -19,22 +20,30 @@ import {
   formatPricePerKg,
   formatRupeeAmount,
 } from "@/lib/farmbridge-api";
-import { dealOrderStatus } from "@/lib/order-status";
-import { loadState, queryKeys, quotesQuery } from "@/lib/queries";
+import { compareOrderStatuses, dealOrderStatus } from "@/lib/order-status";
+import { loadState, POLL_INTERVAL_MS, queryKeys, quotesQuery } from "@/lib/queries";
 
 function DealHistoryRow({ deal, showBorder }: { deal: FarmerDeal; showBorder: boolean }) {
   const theme = useTheme();
   const cancelled = deal.dealStatus === "cancelled";
   const lastPayment = deal.payments[0];
-  const dateLabel = lastPayment
-    ? formatDateForIndia(lastPayment.paidOn)
-    : deal.collectedOn
-      ? formatDateForIndia(deal.collectedOn)
-      : deal.acceptedAt
-        ? formatTimestampDate(deal.acceptedAt)
-        : null;
-  const kg = deal.acceptedWeightKg ?? deal.collectedWeightKg ?? deal.quantityKg;
-  const line = `${formatPricePerKg(kg)} kg × ₹${formatPricePerKg(deal.offeredPricePerKg)}/kg`;
+  const dateLabel = cancelled
+    ? null
+    : lastPayment
+      ? formatDateForIndia(lastPayment.paidOn)
+      : deal.collectedOn
+        ? formatDateForIndia(deal.collectedOn)
+        : deal.acceptedAt
+          ? formatTimestampDate(deal.acceptedAt)
+          : null;
+  const kg = deal.acceptedWeightKg ?? deal.collectedWeightKg ?? deal.dealQuantityKg ?? deal.quantityKg;
+  const pricePerKg = deal.dealOfferedPricePerKg ?? deal.offeredPricePerKg;
+  const line = `${formatPricePerKg(kg)} kg × ₹${formatPricePerKg(pricePerKg)}/kg`;
+  const statusText = cancelled
+    ? "Deal cancelled"
+    : deal.paymentStatus === "paid"
+      ? "Paid in full"
+      : "Completed";
 
   return (
     <Pressable
@@ -60,7 +69,7 @@ function DealHistoryRow({ deal, showBorder }: { deal: FarmerDeal; showBorder: bo
         </View>
         <View style={styles.historyBottom}>
           <ThemedText type="small" themeColor="textSecondary">
-            {cancelled ? "Deal cancelled" : "Paid in full"}
+            {statusText}
             {dateLabel ? ` · ${dateLabel}` : ""}
           </ThemedText>
         </View>
@@ -73,29 +82,44 @@ function DealHistoryRow({ deal, showBorder }: { deal: FarmerDeal; showBorder: bo
 export default function DealsScreen() {
   const insets = useSafeAreaInsets();
   const theme = useTheme();
+  const isFocused = useIsFocused();
   // Only for a refresh the farmer asked for (pull or button), not background refetches.
   const [refreshing, setRefreshing] = useState(false);
 
   // Deals arrive with the quotes they came from, so this shares Home's and My quotes' data.
-  const quotesResult = useQuery(quotesQuery);
+  const quotesResult = useQuery({
+    ...quotesQuery,
+    refetchInterval: isFocused ? POLL_INTERVAL_MS : false,
+  });
   useRefreshOnFocus(queryKeys.quotes);
   const { loading, error } = loadState(quotesResult, "Could not load your deals.");
   const deals = (quotesResult.data?.offers ?? []).filter(isDeal);
 
-  const liveDeals = deals.filter((deal) => deal.dealStatus === "open");
+  const liveDealStatuses = deals
+    .filter((deal) => deal.dealStatus === "open")
+    .map(dealOrderStatus)
+    .sort(compareOrderStatuses);
   const historyDeals = deals.filter((deal) => deal.dealStatus !== "open");
 
   async function refresh() {
     setRefreshing(true);
-    await quotesResult.refetch();
-    setRefreshing(false);
+    try {
+      await quotesResult.refetch();
+    } finally {
+      setRefreshing(false);
+    }
   }
 
   return (
     <ThemedView style={styles.screen}>
       <ScrollView
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} tintColor={theme.accent} />
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => void refresh()}
+            tintColor={theme.accent}
+            colors={[theme.accent]}
+          />
         }
         contentContainerStyle={[
           styles.content,
@@ -126,13 +150,13 @@ export default function DealsScreen() {
           </Card>
         ) : (
           <>
-            {liveDeals.length > 0 ? (
+            {liveDealStatuses.length > 0 ? (
               <View style={styles.section}>
                 <ThemedText type="label" themeColor="textSecondary">
-                  {liveDeals.length === 1 ? "LIVE DEAL" : "LIVE DEALS"}
+                  {liveDealStatuses.length === 1 ? "LIVE DEAL" : "LIVE DEALS"}
                 </ThemedText>
-                {liveDeals.map((deal) => (
-                  <OrderStatusCard key={deal.dealId} status={dealOrderStatus(deal)} />
+                {liveDealStatuses.map((status) => (
+                  <OrderStatusCard key={status.key} status={status} />
                 ))}
               </View>
             ) : null}

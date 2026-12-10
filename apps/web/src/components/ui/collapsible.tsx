@@ -1,7 +1,18 @@
 import { Collapsible as CollapsiblePrimitive } from "@base-ui/react/collapsible"
 
-function Collapsible({ ...props }: CollapsiblePrimitive.Root.Props) {
-  return <CollapsiblePrimitive.Root data-slot="collapsible" {...props} />
+import { cue } from "@/lib/sound"
+
+function Collapsible({ onOpenChange, ...props }: CollapsiblePrimitive.Root.Props) {
+  return (
+    <CollapsiblePrimitive.Root
+      data-slot="collapsible"
+      onOpenChange={(open, details) => {
+        cue("toggle", { emphasis: "subtle", direction: open ? "forward" : "back" })
+        onOpenChange?.(open, details)
+      }}
+      {...props}
+    />
+  )
 }
 
 function CollapsibleTrigger({ ...props }: CollapsiblePrimitive.Trigger.Props) {

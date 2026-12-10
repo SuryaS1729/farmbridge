@@ -1,8 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { Circle, LinearGradient, Line as SkiaLine, vec } from "@shopify/react-native-skia";
 import { router, useLocalSearchParams } from "expo-router";
-import { useMemo, useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { useEffect, useMemo, useState } from "react";
+import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 import { useAnimatedReaction, useDerivedValue, useSharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Area, CartesianChart, Line, useChartPressState } from "victory-native";
@@ -14,9 +14,10 @@ import { SegmentedToggle } from "@/components/ui/segmented-toggle";
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
 import { Space } from "@/constants/theme";
+import { useRefreshOnFocus } from "@/hooks/use-refresh-on-focus";
 import { useTheme } from "@/hooks/use-theme";
 import { formatDateForIndia, type PriceHistoryRange } from "@/lib/farmbridge-api";
-import { loadState, priceHistoryQuery } from "@/lib/queries";
+import { loadState, priceHistoryQuery, queryKeys } from "@/lib/queries";
 
 const RANGE_OPTIONS = [
   { value: "week", label: "Week", accessibilityLabel: "Show the last week" },
@@ -35,11 +36,11 @@ const DAY_MS = 86_400_000;
 
 type Point = { day: number; price: number; date: string };
 
+const kgFormatter = new Intl.NumberFormat("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const quintalFormatter = new Intl.NumberFormat("en-IN", { minimumFractionDigits: 0, maximumFractionDigits: 0 });
+
 function formatPrice(value: number, unit: "kg" | "quintal") {
-  return `₹${new Intl.NumberFormat("en-IN", {
-    minimumFractionDigits: unit === "kg" ? 2 : 0,
-    maximumFractionDigits: unit === "kg" ? 2 : 0,
-  }).format(value)}`;
+  return `₹${(unit === "kg" ? kgFormatter : quintalFormatter).format(value)}`;
 }
 
 export default function PriceHistoryScreen() {
@@ -48,9 +49,20 @@ export default function PriceHistoryScreen() {
   const params = useLocalSearchParams<{ unit?: string }>();
   const [unit, setUnit] = useState<"kg" | "quintal">(params.unit === "quintal" ? "quintal" : "kg");
   const [range, setRange] = useState<PriceHistoryRange>("month");
+  const [refreshing, setRefreshing] = useState(false);
 
   const query = useQuery(priceHistoryQuery(range));
+  useRefreshOnFocus(queryKeys.priceHistory(range));
   const { loading, error } = loadState(query, "Could not load the price history.");
+
+  async function refresh() {
+    setRefreshing(true);
+    try {
+      await query.refetch();
+    } finally {
+      setRefreshing(false);
+    }
+  }
 
   // One point per published day, spaced by date so gaps (days with no price) show as gaps in time.
   const data = useMemo<Point[]>(
@@ -66,6 +78,9 @@ export default function PriceHistoryScreen() {
   const { state, isActive } = useChartPressState({ x: 0, y: { price: 0 } });
   // The point under the farmer's finger, mirrored to React so the readout can show it.
   const [pressedIndex, setPressedIndex] = useState<number | null>(null);
+  useEffect(() => {
+    setPressedIndex(null);
+  }, [range]);
   useAnimatedReaction(
     () => (state.isActive.value ? state.matchedIndex.value : -1),
     (index, previous) => {
@@ -81,16 +96,26 @@ export default function PriceHistoryScreen() {
 
   const first = data[0];
   const last = data[data.length - 1];
-  const shown = isActive && pressedIndex !== null ? data[pressedIndex] : last;
-  const prices = data.map((point) => point.price);
-  const high = prices.length ? Math.max(...prices) : null;
-  const low = prices.length ? Math.min(...prices) : null;
-
-  const change =
-    first && last && data.length > 1 && first.price > 0
-      ? { amount: last.price - first.price, percent: ((last.price - first.price) / first.price) * 100 }
-      : null;
-  const changeColor = !change || Math.abs(change.amount) < 0.005
+  const shown = (isActive && pressedIndex !== null ? data[pressedIndex] : null) ?? last;
+  const { high, low, change } = useMemo(() => {
+    if (data.length === 0) return { high: null, low: null, change: null };
+    let max = data[0].price;
+    let min = data[0].price;
+    for (let i = 1; i < data.length; i++) {
+      if (data[i].price > max) max = data[i].price;
+      if (data[i].price < min) min = data[i].price;
+    }
+    const start = data[0];
+    const end = data[data.length - 1];
+    const delta =
+      data.length > 1 && start.price > 0
+        ? { amount: end.price - start.price, percent: ((end.price - start.price) / start.price) * 100 }
+        : null;
+    return { high: max, low: min, change: delta };
+  }, [data]);
+  const flatThreshold = unit === "kg" ? 0.005 : 0.5;
+  const isFlat = !change || Math.abs(change.amount) < flatThreshold;
+  const changeColor = isFlat
     ? theme.textSecondary
     : change.amount > 0
       ? theme.accent
@@ -99,6 +124,14 @@ export default function PriceHistoryScreen() {
   return (
     <ThemedView style={styles.screen}>
       <ScrollView
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => void refresh()}
+            tintColor={theme.accent}
+            colors={[theme.accent]}
+          />
+        }
         contentContainerStyle={[
           styles.content,
           { paddingTop: insets.top + Space.four, paddingBottom: insets.bottom + Space.seven },
@@ -107,7 +140,12 @@ export default function PriceHistoryScreen() {
         scrollEnabled={!isActive}
       >
         <View style={styles.topline}>
-          <Pressable accessibilityRole="button" hitSlop={10} onPress={() => router.back()} style={styles.backButton}>
+          <Pressable
+            accessibilityRole="button"
+            hitSlop={10}
+            onPress={() => (router.canGoBack() ? router.back() : router.replace("/(farmer)/(tabs)"))}
+            style={styles.backButton}
+          >
             <ThemedText type="smallBold">← Back</ThemedText>
           </Pressable>
           <Pressable
@@ -146,6 +184,21 @@ export default function PriceHistoryScreen() {
                 loading={query.isFetching}
               />
             </View>
+          ) : data.length === 1 ? (
+            <View style={styles.stateBox}>
+              <ThemedText type="label" themeColor="textSecondary">
+                {formatDateForIndia(data[0].date)}
+              </ThemedText>
+              <ThemedText type="price">
+                {formatPrice(data[0].price, unit)}
+                <ThemedText type="figure" themeColor="textSecondary">
+                  /{unit}
+                </ThemedText>
+              </ThemedText>
+              <ThemedText type="small" themeColor="textSecondary">
+                Only one price has been published {RANGE_WORD[range]} so far. A chart appears once two days are published.
+              </ThemedText>
+            </View>
           ) : data.length < 2 ? (
             <View style={styles.state}>
               <ThemedText themeColor="textSecondary" style={styles.center}>
@@ -166,7 +219,7 @@ export default function PriceHistoryScreen() {
                 </ThemedText>
                 {change && !isActive ? (
                   <ThemedText type="smallBold" style={{ color: changeColor }}>
-                    {Math.abs(change.amount) < 0.005
+                    {isFlat
                       ? `No change ${RANGE_WORD[range]}`
                       : `${change.amount > 0 ? "▲" : "▼"} ${formatPrice(Math.abs(change.amount), unit)} (${Math.abs(change.percent).toFixed(1)}%) ${RANGE_WORD[range]}`}
                   </ThemedText>

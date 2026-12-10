@@ -2,8 +2,19 @@ import * as React from "react"
 import { Popover as PopoverPrimitive } from "@base-ui/react/popover"
 import { cn } from "cn"
 
-function Popover({ ...props }: PopoverPrimitive.Root.Props) {
-  return <PopoverPrimitive.Root data-slot="popover" {...props} />
+import { cue } from "@/lib/sound"
+
+function Popover({ onOpenChange, ...props }: PopoverPrimitive.Root.Props) {
+  return (
+    <PopoverPrimitive.Root
+      data-slot="popover"
+      onOpenChange={(open, details) => {
+        cue(open ? "open" : "close", { emphasis: "subtle" })
+        onOpenChange?.(open, details)
+      }}
+      {...props}
+    />
+  )
 }
 
 function PopoverTrigger({ ...props }: PopoverPrimitive.Trigger.Props) {

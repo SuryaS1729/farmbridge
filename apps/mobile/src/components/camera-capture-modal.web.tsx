@@ -2,7 +2,8 @@ import { Modal, Pressable, StyleSheet, View } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
 import { Button } from "@/components/ui/button";
-import { Palette, Radius, Space } from "@/constants/theme";
+import { Radius, Space } from "@/constants/theme";
+import { useTheme } from "@/hooks/use-theme";
 
 export type CameraCaptureModalProps = {
   visible: boolean;
@@ -17,10 +18,11 @@ export function CameraCaptureModal({
   onClose,
   onChooseFromGallery,
 }: CameraCaptureModalProps) {
+  const theme = useTheme();
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <View style={styles.backdrop}>
-        <View style={styles.dialog}>
+        <View style={[styles.dialog, { backgroundColor: theme.backgroundElement, borderColor: theme.border }]}>
           <ThemedText type="subtitle">Upload a photo</ThemedText>
           <ThemedText themeColor="textSecondary">
             Live camera capture is available in the iOS and Android apps. Choose a photo file from your device instead.
@@ -56,7 +58,7 @@ const styles = StyleSheet.create({
   dialog: {
     width: "100%",
     maxWidth: 360,
-    backgroundColor: Palette.paper,
+    borderWidth: StyleSheet.hairlineWidth,
     borderRadius: Radius.card,
     padding: Space.five,
     gap: Space.three,

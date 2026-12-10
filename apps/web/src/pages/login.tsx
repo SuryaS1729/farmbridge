@@ -1,5 +1,6 @@
 import { REGEXP_ONLY_DIGITS } from 'input-otp'
 import { useState } from 'react'
+import { SoundToggle } from '@/components/sound-toggle'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -15,6 +16,7 @@ import { Input } from '@/components/ui/input'
 import { InputOTP, InputOTPGroup, InputOTPSlot } from '@/components/ui/input-otp'
 import { Label } from '@/components/ui/label'
 import { apiRequest, getErrorMessage } from '@/lib/api'
+import { cue } from '@/lib/sound'
 
 const INITIAL_PHONE_NUMBER = import.meta.env.DEV ? '+919491234567' : ''
 
@@ -38,6 +40,7 @@ export function LoginPage({
     setNotice(null)
 
     if (!/^\+\d{10,15}$/.test(phoneNumber.trim())) {
+      cue('error', { emphasis: 'subtle' })
       setError('Enter the admin phone number in international format.')
       return
     }
@@ -48,6 +51,7 @@ export function LoginPage({
         method: 'POST',
         body: { phoneNumber: phoneNumber.trim() },
       })
+      cue('ready', { emphasis: 'subtle' })
       setOtp('')
       setOtpSent(true)
       setNotice(
@@ -56,6 +60,7 @@ export function LoginPage({
           : 'One-time verification code sent to your phone.',
       )
     } catch (requestError) {
+      cue('error', { emphasis: 'subtle' })
       setError(getErrorMessage(requestError))
     } finally {
       setBusy(false)
@@ -73,6 +78,7 @@ export function LoginPage({
     setNotice(null)
 
     if (!/^\d{6}$/.test(otp)) {
+      cue('error', { emphasis: 'subtle' })
       setError('Enter the six-digit verification code.')
       return
     }
@@ -84,7 +90,9 @@ export function LoginPage({
         body: { phoneNumber: phoneNumber.trim(), code: otp },
       })
       await onSignedIn()
+      cue('success', { emphasis: 'normal' })
     } catch (requestError) {
+      cue('error', { emphasis: 'subtle' })
       setOtp('')
       setError(getErrorMessage(requestError))
     } finally {
@@ -123,7 +131,8 @@ export function LoginPage({
       </aside>
 
       <section className="relative flex items-center justify-center p-4 sm:p-8">
-        <div className="absolute top-4 right-4">
+        <div className="absolute top-4 right-4 flex items-center gap-1">
+          <SoundToggle />
           <ThemeToggle />
         </div>
         <Card className="w-full max-w-sm">
@@ -153,6 +162,8 @@ export function LoginPage({
                   value={otp}
                   onChange={setOtp}
                   autoFocus
+                  data-cuelume-type=""
+                  data-cuelume-emphasis="subtle"
                 >
                   <InputOTPGroup>
                     {[0, 1, 2, 3, 4, 5].map((index) => (

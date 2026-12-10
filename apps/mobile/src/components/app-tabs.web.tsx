@@ -12,25 +12,22 @@ import { Pressable, View, StyleSheet, type HostInstance } from "react-native";
 import { ThemedText } from "./themed-text";
 import { ThemedView } from "./themed-view";
 
-import { MaxContentWidth, Spacing } from "@/constants/theme";
+import { MaxContentWidth, Radius, Space } from "@/constants/theme";
 
 export default function AppTabs() {
   return (
-    <Tabs>
-      <TabSlot style={{ height: "100%" }} />
+    <Tabs style={styles.tabs}>
       <TabList asChild>
         <CustomTabList>
-          <TabTrigger name="home" href="/" asChild>
+          <TabTrigger name="index" href="/" asChild>
             <TabButton>Home</TabButton>
           </TabTrigger>
           <TabTrigger name="deals" href="/deals" asChild>
             <TabButton>Deals</TabButton>
           </TabTrigger>
-          <TabTrigger name="explore" href="/explore" asChild>
-            <TabButton>Learn</TabButton>
-          </TabTrigger>
         </CustomTabList>
       </TabList>
+      <TabSlot style={styles.slot} />
     </Tabs>
   );
 }
@@ -45,7 +42,12 @@ export function TabButton({
   ...props
 }: TabButtonProps) {
   return (
-    <Pressable {...props} style={({ pressed }) => pressed && styles.pressed}>
+    <Pressable
+      {...props}
+      accessibilityRole="tab"
+      accessibilityState={{ selected: Boolean(isFocused) }}
+      style={({ pressed }) => pressed && styles.pressed}
+    >
       <ThemedView
         type={isFocused ? "backgroundSelected" : "backgroundElement"}
         style={styles.tabButtonView}
@@ -84,22 +86,27 @@ export function CustomTabList(props: TabListProps) {
 }
 
 const styles = StyleSheet.create({
+  tabs: {
+    flex: 1,
+  },
+  slot: {
+    flex: 1,
+  },
   tabListContainer: {
-    position: "absolute",
     width: "100%",
-    padding: Spacing.three,
+    padding: Space.four,
     justifyContent: "center",
     alignItems: "center",
     flexDirection: "row",
   },
   innerContainer: {
-    paddingVertical: Spacing.two,
-    paddingHorizontal: Spacing.five,
-    borderRadius: Spacing.five,
+    paddingVertical: Space.two,
+    paddingHorizontal: Space.six,
+    borderRadius: Radius.round,
     flexDirection: "row",
     alignItems: "center",
     flexGrow: 1,
-    gap: Spacing.two,
+    gap: Space.two,
     maxWidth: MaxContentWidth,
   },
   brandText: {
@@ -109,9 +116,9 @@ const styles = StyleSheet.create({
     opacity: 0.7,
   },
   tabButtonView: {
-    paddingVertical: Spacing.one,
-    paddingHorizontal: Spacing.three,
-    borderRadius: Spacing.three,
+    paddingVertical: Space.one,
+    paddingHorizontal: Space.four,
+    borderRadius: Radius.round,
   },
   regionText: {
     marginLeft: "auto",

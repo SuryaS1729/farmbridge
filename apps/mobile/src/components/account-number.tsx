@@ -1,5 +1,4 @@
-import { useMutation } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, AppState, Pressable, StyleSheet, View } from "react-native";
 
 import { Icon } from "@/components/ui/icon";
@@ -17,16 +16,26 @@ function groupDigits(value: string) {
 
 /**
  * "XXXX 1234" with an eye button that fetches and shows the full number. The number is
- * kept only in this component's state (never in the query cache), auto-hides after 60s
- * or when the app is backgrounded, and hides on a second tap.
+ * kept only in this component's state (never in TanStack Query or Mutation caches),
+ * auto-hides after 60s or when the app is backgrounded, and hides on a second tap.
  */
 export function AccountNumber({ bankDetailId, last4 }: { bankDetailId: string; last4: string }) {
   const theme = useTheme();
   const [full, setFull] = useState<string | null>(null);
-  const reveal = useMutation({
-    mutationFn: () => revealBankAccount(bankDetailId),
-    onSuccess: ({ accountNumber }) => setFull(accountNumber),
-  });
+  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const requestIdRef = useRef(0);
+
+  // Reset revealed state if this row is reused for another bank account or unmounts.
+  useEffect(() => {
+    requestIdRef.current += 1;
+    setFull(null);
+    setLoading(false);
+    setFailed(false);
+    return () => {
+      requestIdRef.current += 1;
+    };
+  }, [bankDetailId]);
 
   useEffect(() => {
     if (!full) return;
@@ -40,27 +49,51 @@ export function AccountNumber({ bankDetailId, last4 }: { bankDetailId: string; l
     };
   }, [full]);
 
+  async function toggleReveal() {
+    if (full) {
+      requestIdRef.current += 1;
+      setFull(null);
+      setFailed(false);
+      return;
+    }
+    if (loading) return;
+    const requestId = ++requestIdRef.current;
+    setLoading(true);
+    setFailed(false);
+    try {
+      const { accountNumber } = await revealBankAccount(bankDetailId);
+      if (requestIdRef.current === requestId && AppState.currentState === "active") {
+        setFull(accountNumber);
+      }
+    } catch {
+      if (requestIdRef.current === requestId) {
+        setFailed(true);
+      }
+    } finally {
+      if (requestIdRef.current === requestId) {
+        setLoading(false);
+      }
+    }
+  }
+
   return (
     <View style={styles.row}>
       <ThemedText type="small" style={styles.value} selectable={full !== null}>
         {full ? groupDigits(full) : `XXXX ${last4}`}
       </ThemedText>
-      {reveal.isPending ? (
+      {loading ? (
         <ActivityIndicator size="small" color={theme.textSecondary} />
       ) : (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={full ? "Hide account number" : "Show full account number"}
           hitSlop={10}
-          onPress={() => {
-            if (full) setFull(null);
-            else reveal.mutate();
-          }}
+          onPress={() => void toggleReveal()}
         >
           <Icon name={full ? "visibilityOff" : "visibility"} size={16} color={theme.textSecondary} />
         </Pressable>
       )}
-      {reveal.isError && !full ? (
+      {failed && !full ? (
         <ThemedText type="small" themeColor="textSecondary">
           Couldn&apos;t load
         </ThemedText>

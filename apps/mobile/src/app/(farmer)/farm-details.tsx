@@ -6,7 +6,7 @@ import {
   View,
 } from "react-native";
 import { router } from "expo-router";
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { KeyboardAwareScrollView, type KeyboardAwareScrollViewRef } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -18,18 +18,21 @@ import { FORM_KEYBOARD_BOTTOM_OFFSET, FormKeyboardToolbar } from "@/components/u
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
 import { Space } from "@/constants/theme";
+import { useRefreshOnFocus } from "@/hooks/use-refresh-on-focus";
 import { authClient } from "@/lib/auth-client";
-import { loadState, profileQuery } from "@/lib/queries";
+import { loadState, profileQuery, queryKeys } from "@/lib/queries";
 
 export default function EditFarmDetailsScreen() {
   const insets = useSafeAreaInsets();
   const scrollRef = useRef<KeyboardAwareScrollViewRef>(null);
+  const [photoUploading, setPhotoUploading] = useState(false);
   const { data: session } = authClient.useSession();
   const phoneNumber = (session?.user as { phoneNumber?: string | null } | undefined)
     ?.phoneNumber;
 
   // Usually already cached from Profile, so the form opens filled in.
   const profileResult = useQuery(profileQuery);
+  useRefreshOnFocus(queryKeys.profile);
   const profile = profileResult.data?.profile ?? null;
   const { loading, error } = loadState(profileResult);
 
@@ -53,7 +56,7 @@ export default function EditFarmDetailsScreen() {
           <Pressable
             accessibilityRole="button"
             hitSlop={10}
-            onPress={() => router.back()}
+            onPress={() => (router.canGoBack() ? router.back() : router.replace("/profile"))}
             style={styles.backButton}
           >
             <ThemedText type="smallBold">← Profile</ThemedText>
@@ -80,14 +83,18 @@ export default function EditFarmDetailsScreen() {
         ) : (
           <>
             <Card style={styles.photoCard}>
-              <ProfilePhotoPicker avatarUrl={profileResult.data?.avatarUrl} />
+              <ProfilePhotoPicker
+                avatarUrl={profileResult.data?.avatarUrl}
+                onBusyChange={setPhotoUploading}
+              />
             </Card>
             <FarmDetailsForm
               initial={profile}
               phoneNumber={phoneNumber}
               scrollRef={scrollRef}
+              disabled={photoUploading}
               submitLabel="Save changes"
-              onSaved={() => router.back()}
+              onSaved={() => (router.canGoBack() ? router.back() : router.replace("/profile"))}
             />
           </>
         )}

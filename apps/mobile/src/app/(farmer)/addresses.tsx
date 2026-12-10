@@ -3,6 +3,7 @@ import { Fragment, useState } from "react";
 import {
   ActivityIndicator,
   Pressable,
+  ScrollView,
   StyleSheet,
   View,
 } from "react-native";
@@ -18,10 +19,11 @@ import {
   type AddressFieldErrors,
 } from "@/components/address-fields";
 import { FormError, hasErrors } from "@/components/form-errors";
+import { AppBottomSheet } from "@/components/ui/bottom-sheet";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { FORM_KEYBOARD_BOTTOM_OFFSET, FormKeyboardToolbar } from "@/components/ui/form-keyboard-toolbar";
+import { FORM_KEYBOARD_BOTTOM_OFFSET } from "@/components/ui/form-keyboard-toolbar";
 import { Icon } from "@/components/ui/icon";
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
@@ -39,17 +41,22 @@ import {
 } from "@/lib/farmbridge-api";
 
 const MAX_ADDRESSES = 10;
+const ADDRESS_SHEET_DETENTS = ["72%", "92%"] as const;
 
-/** Which address form is open: a new one, an existing one, or none. */
-type Editing = { id: "new" | string; value: AddressInput } | null;
+/** Which address is loaded in the form sheet: a new one, an existing one, or none yet. */
+type Editing = { id: "new" | string; value: AddressInput };
 
 export default function AddressesScreen() {
   const insets = useSafeAreaInsets();
   const theme = useTheme();
   const queryClient = useQueryClient();
-  const [editing, setEditing] = useState<Editing>(null);
-  // A failed save, default or delete; field problems are shown under each field instead.
-  const [error, setError] = useState<string | null>(null);
+
+  // Kept populated after the sheet closes so its title and fields don't blank out mid-animation.
+  const [editing, setEditing] = useState<Editing | null>(null);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  // Separate page-level errors (default/delete) from save errors shown inside the sheet.
+  const [listError, setListError] = useState<string | null>(null);
+  const [sheetError, setSheetError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<AddressFieldErrors>({});
 
   // Shared with Profile, Quote and My Quotes: an edit here shows up everywhere.
@@ -60,25 +67,44 @@ export default function AddressesScreen() {
 
   // One mutation for every address action (add, edit, make default, delete):
   // they all change the same list, and only one runs at a time. `id` drives
-  // which row shows "Saving…".
+  // which row or sheet button shows "Saving…".
   const addressMutation = useMutation({
-    mutationFn: ({ action }: { id: string; action: () => Promise<unknown> }) => action(),
+    mutationFn: ({ action }: { id: string; kind: "save" | "default" | "delete"; action: () => Promise<unknown> }) => action(),
     // Returning the promise keeps the mutation pending until the list has refetched,
     // so the busy state never clears onto an out-of-date list.
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.addresses }),
   });
-  const busyId = addressMutation.isPending ? addressMutation.variables.id : null;
-  const locked = busyId !== null || editing !== null;
+  const busy = addressMutation.isPending ? { id: addressMutation.variables.id, kind: addressMutation.variables.kind } : null;
+  const busyId = busy?.id ?? null;
+  const savingSheet = sheetOpen && editing !== null && busy?.id === editing.id && busy.kind === "save";
 
-  async function run(id: string, action: () => Promise<unknown>) {
-    setError(null);
+  async function run(
+    id: string,
+    kind: "save" | "default" | "delete",
+    action: () => Promise<unknown>,
+    onError: (message: string | null) => void,
+  ) {
+    onError(null);
     try {
-      await addressMutation.mutateAsync({ id, action });
+      await addressMutation.mutateAsync({ id, kind, action });
       return true;
     } catch (err) {
-      setError(actionErrorMessage(err, "Something went wrong. Try again."));
+      onError(actionErrorMessage(err, "Something went wrong. Try again."));
       return false;
     }
+  }
+
+  function openSheet(next: Editing) {
+    setListError(null);
+    setSheetError(null);
+    setFieldErrors({});
+    setEditing(next);
+    setSheetOpen(true);
+  }
+
+  function closeSheet() {
+    if (savingSheet) return;
+    setSheetOpen(false);
   }
 
   async function saveEditing() {
@@ -87,13 +113,16 @@ export default function AddressesScreen() {
     setFieldErrors(problems);
     if (hasErrors(problems)) return;
     const input = trimAddress(editing.value);
-    const ok = await run(editing.id, () =>
-      editing.id === "new" ? createAddress(input) : updateAddress(editing.id, input),
+    const ok = await run(
+      editing.id,
+      "save",
+      () => (editing.id === "new" ? createAddress(input) : updateAddress(editing.id, input)),
+      setSheetError,
     );
-    if (ok) setEditing(null);
+    if (ok) setSheetOpen(false);
   }
 
-  // The address being confirmed for deletion. It is kept after the dialog closes, so the
+  // The address being confirmed for deletion. Kept after the dialog closes so the
   // title doesn't change while the dialog animates away.
   const [deleteTarget, setDeleteTarget] = useState<FarmerAddress | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -103,46 +132,12 @@ export default function AddressesScreen() {
     setConfirmingDelete(true);
   }
 
-  const addressForm = editing ? (
-    <View style={styles.formBox}>
-      <AddressFields
-        value={editing.value}
-        onChange={(value, changed) => {
-          setEditing({ ...editing, value });
-          setFieldErrors((current) => ({ ...current, [changed]: undefined }));
-        }}
-        disabled={busyId !== null}
-        errors={fieldErrors}
-      />
-      <FormError message={error} />
-      <View style={styles.formActions}>
-        <Button
-          label="Cancel"
-          variant="outline"
-          style={styles.flex}
-          disabled={busyId !== null}
-          onPress={() => {
-            setEditing(null);
-            setError(null);
-            setFieldErrors({});
-          }}
-        />
-        <Button
-          label="Save address"
-          style={styles.flex}
-          loading={busyId === editing.id}
-          onPress={() => void saveEditing()}
-        />
-      </View>
-    </View>
-  ) : null;
+  const isNew = editing?.id === "new";
 
   return (
     <ThemedView style={styles.screen}>
-      {/* Scrolls the focused field above the keyboard and the toolbar on top of it. */}
-      <KeyboardAwareScrollView
+      <ScrollView
         style={styles.screen}
-        bottomOffset={FORM_KEYBOARD_BOTTOM_OFFSET}
         contentContainerStyle={[
           styles.content,
           {
@@ -150,13 +145,12 @@ export default function AddressesScreen() {
             paddingBottom: insets.bottom + Space.seven,
           },
         ]}
-        keyboardShouldPersistTaps="handled"
       >
         <View style={styles.topline}>
           <Pressable
             accessibilityRole="button"
             hitSlop={10}
-            onPress={() => router.back()}
+            onPress={() => (router.canGoBack() ? router.back() : router.replace("/profile"))}
             style={styles.backButton}
           >
             <ThemedText type="smallBold">← Profile</ThemedText>
@@ -190,105 +184,145 @@ export default function AddressesScreen() {
               SAVED ADDRESSES
             </ThemedText>
 
-            {addresses.length === 0 && editing?.id !== "new" ? (
+            {addresses.length === 0 ? (
               <Card>
                 <ThemedText themeColor="textSecondary">
-                  No saved addresses yet. Add one here, or type one on your next quote and we'll
+                  No saved addresses yet. Add one here, or type one on your next quote and we&apos;ll
                   save it.
                 </ThemedText>
               </Card>
-            ) : null}
-
-            {addresses.length > 0 ? (
+            ) : (
               <Card style={styles.list}>
                 {addresses.map((address, index) => (
                   <Fragment key={address.id}>
                     {index > 0 ? (
                       <View style={[styles.divider, { backgroundColor: theme.border }]} />
                     ) : null}
-                    {editing?.id === address.id ? (
-                      <View style={styles.rowPadding}>{addressForm}</View>
-                    ) : (
-                      <View style={[styles.addressRow, styles.rowPadding]}>
-                        <View style={styles.rowIcon}>
-                          <Icon name="home" size={22} color={theme.text} />
+                    <View style={[styles.addressRow, styles.rowPadding]}>
+                      <View style={styles.rowIcon}>
+                        <Icon name="home" size={22} color={theme.text} />
+                      </View>
+                      <View style={styles.rowBody}>
+                        <View style={styles.rowTitle}>
+                          <ThemedText type="smallBold" style={styles.rowLabel}>{address.label}</ThemedText>
+                          {address.isDefault ? (
+                            <View
+                              style={[styles.badge, { backgroundColor: theme.accentSoft }]}
+                            >
+                              <ThemedText type="label" themeColor="text">
+                                DEFAULT
+                              </ThemedText>
+                            </View>
+                          ) : null}
                         </View>
-                        <View style={styles.rowBody}>
-                          <View style={styles.rowTitle}>
-                            <ThemedText type="smallBold">{address.label}</ThemedText>
-                            {address.isDefault ? (
-                              <View
-                                style={[styles.badge, { backgroundColor: theme.accentSoft }]}
-                              >
-                                <ThemedText type="label" themeColor="text">
-                                  DEFAULT
-                                </ThemedText>
-                              </View>
-                            ) : null}
-                          </View>
-                          <ThemedText type="small" themeColor="textSecondary">
-                            {address.address}
-                          </ThemedText>
-                          <View style={styles.actions}>
+                        <ThemedText type="small" themeColor="textSecondary">
+                          {address.address}
+                        </ThemedText>
+                        <View style={styles.actions}>
+                          <TextAction
+                            label="EDIT"
+                            disabled={busyId !== null}
+                            onPress={() =>
+                              openSheet({
+                                id: address.id,
+                                value: { label: address.label, address: address.address },
+                              })
+                            }
+                          />
+                          {!address.isDefault ? (
                             <TextAction
-                              label="EDIT"
-                              disabled={locked}
-                              onPress={() => {
-                                setError(null);
-                                setFieldErrors({});
-                                setEditing({
-                                  id: address.id,
-                                  value: { label: address.label, address: address.address },
-                                });
-                              }}
+                              label={busy?.id === address.id && busy.kind === "default" ? "SAVING…" : "MAKE DEFAULT"}
+                              disabled={busyId !== null}
+                              onPress={() =>
+                                void run(
+                                  address.id,
+                                  "default",
+                                  () => setDefaultAddress(address.id),
+                                  setListError,
+                                )
+                              }
                             />
-                            {!address.isDefault ? (
-                              <TextAction
-                                label={busyId === address.id ? "SAVING…" : "MAKE DEFAULT"}
-                                disabled={locked}
-                                onPress={() =>
-                                  void run(address.id, () => setDefaultAddress(address.id))
-                                }
-                              />
-                            ) : null}
-                            <TextAction
-                              label="DELETE"
-                              disabled={locked}
-                              onPress={() => confirmDelete(address)}
-                            />
-                          </View>
+                          ) : null}
+                          <TextAction
+                            label={busy?.id === address.id && busy.kind === "delete" ? "DELETING…" : "DELETE"}
+                            destructive
+                            disabled={busyId !== null}
+                            onPress={() => confirmDelete(address)}
+                          />
                         </View>
                       </View>
-                    )}
+                    </View>
                   </Fragment>
                 ))}
               </Card>
-            ) : null}
+            )}
 
-            {editing?.id === "new" ? (
-              <Card>{addressForm}</Card>
-            ) : addresses.length < MAX_ADDRESSES ? (
+            {addresses.length < MAX_ADDRESSES ? (
               <Button
                 label="+ Add new address"
                 variant="outline"
-                disabled={locked}
-                onPress={() => {
-                  setError(null);
-                  setFieldErrors({});
-                  setEditing({
+                disabled={busyId !== null}
+                onPress={() =>
+                  openSheet({
                     id: "new",
                     value: addresses.length === 0 ? emptyAddress : { label: "", address: "" },
-                  });
-                }}
+                  })
+                }
               />
             ) : null}
 
-            {/* While a form is open its own errors show above its buttons. */}
-            {editing ? null : <FormError message={error} />}
+            <FormError message={listError} />
           </View>
         )}
-      </KeyboardAwareScrollView>
-      <FormKeyboardToolbar />
+      </ScrollView>
+
+      <AppBottomSheet
+        open={sheetOpen}
+        onClose={closeSheet}
+        dismissible={!savingSheet}
+        title={isNew ? "Add new address" : "Edit address"}
+        subtitle="Include a landmark or directions the driver can follow."
+        detents={ADDRESS_SHEET_DETENTS}
+        keyboardToolbar
+        footer={
+          <View style={styles.formActions}>
+            <Button
+              label="Cancel"
+              variant="outline"
+              style={styles.flex}
+              disabled={savingSheet}
+              onPress={closeSheet}
+            />
+            <Button
+              label="Save address"
+              style={styles.flex}
+              loading={savingSheet}
+              onPress={() => void saveEditing()}
+            />
+          </View>
+        }
+      >
+        {editing ? (
+          <KeyboardAwareScrollView
+            style={styles.screen}
+            bottomOffset={FORM_KEYBOARD_BOTTOM_OFFSET}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={styles.sheetBody}
+          >
+            <AddressFields
+              value={editing.value}
+              onChange={(value, changed) => {
+                setEditing({ ...editing, value });
+                setFieldErrors((current) => ({ ...current, [changed]: undefined }));
+              }}
+              disabled={savingSheet}
+              errors={fieldErrors}
+            />
+            <FormError message={sheetError} />
+          </KeyboardAwareScrollView>
+        ) : null}
+      </AppBottomSheet>
+
       <ConfirmDialog
         visible={confirmingDelete}
         title={`Delete "${deleteTarget?.label ?? ""}"?`}
@@ -298,7 +332,9 @@ export default function AddressesScreen() {
         destructive
         onClose={() => setConfirmingDelete(false)}
         onConfirm={() => {
-          if (deleteTarget) void run(deleteTarget.id, () => deleteAddress(deleteTarget.id));
+          if (deleteTarget) {
+            void run(deleteTarget.id, "delete", () => deleteAddress(deleteTarget.id), setListError);
+          }
         }}
       />
     </ThemedView>
@@ -309,10 +345,12 @@ function TextAction({
   label,
   onPress,
   disabled,
+  destructive = false,
 }: {
   label: string;
   onPress: () => void;
   disabled?: boolean;
+  destructive?: boolean;
 }) {
   const theme = useTheme();
   return (
@@ -320,10 +358,10 @@ function TextAction({
       accessibilityRole="button"
       onPress={onPress}
       disabled={disabled}
-      hitSlop={6}
+      hitSlop={4}
       style={[styles.textAction, disabled && styles.disabled]}
     >
-      <ThemedText type="smallBold" style={{ color: theme.accent }}>
+      <ThemedText type="smallBold" style={{ color: destructive ? theme.danger : theme.accent }}>
         {label}
       </ThemedText>
     </Pressable>
@@ -352,11 +390,17 @@ const styles = StyleSheet.create({
   rowIcon: { paddingTop: 1 },
   rowBody: { flex: 1, gap: Space.one },
   rowTitle: { flexDirection: "row", alignItems: "center", gap: Space.two },
+  rowLabel: { flexShrink: 1 },
   badge: { paddingHorizontal: Space.two, paddingVertical: 2, borderRadius: 3 },
-  actions: { flexDirection: "row", gap: Space.five, paddingTop: Space.two },
-  textAction: { paddingVertical: Space.one },
+  actions: { flexDirection: "row", flexWrap: "wrap", gap: Space.four, paddingTop: Space.two },
+  textAction: { minHeight: 44, justifyContent: "center" },
   disabled: { opacity: 0.4 },
   formBox: { gap: Space.four },
+  sheetBody: {
+    paddingHorizontal: Space.page,
+    paddingVertical: Space.four,
+    gap: Space.four,
+  },
   formActions: { flexDirection: "row", gap: Space.three },
   flex: { flex: 1 },
 });

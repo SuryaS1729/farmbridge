@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { StyleSheet, TextInput, View, type HostInstance, type ScrollViewInstance, type TextInputProps } from "react-native";
 
 import {
@@ -36,8 +36,9 @@ export function validateFarmDetails(values: FarmDetailsValues): FieldErrors<Farm
   if (!ACRES_PATTERN.test(values.farmSizeAcres) || Number(values.farmSizeAcres) <= 0) {
     errors.farmSizeAcres = "Enter the farm size in acres, for example 2.5.";
   }
-  if (!/^\d+$/.test(values.cocoaTreeCount) || Number(values.cocoaTreeCount) <= 0) {
-    errors.cocoaTreeCount = "Enter the number of cocoa trees.";
+  const treeCount = Number(values.cocoaTreeCount);
+  if (!/^\d+$/.test(values.cocoaTreeCount) || treeCount <= 0 || treeCount > 10_000_000) {
+    errors.cocoaTreeCount = "Enter a valid number of cocoa trees.";
   }
   return errors;
 }
@@ -59,8 +60,12 @@ export function useSaveFarmDetails() {
   });
 }
 
-/** Digits only, so a pasted "2,5" or "450 trees" can't sneak in. */
-export const onlyAcres = (text: string) => text.replace(/[^\d.]/g, "");
+/** Digits and at most one decimal point, so a pasted "2,5" or "1.2.3" can't sneak in. */
+export const onlyAcres = (text: string) => {
+  const cleaned = text.replace(/[^\d.]/g, "");
+  const [whole = "", ...rest] = cleaned.split(".");
+  return rest.length > 0 ? `${whole}.${rest.join("")}` : whole;
+};
 export const onlyDigits = (text: string) => text.replace(/\D/g, "");
 
 export function formatPhone(phone: string | null | undefined) {
@@ -81,19 +86,21 @@ export function FarmDetailsForm({
   initial,
   phoneNumber,
   submitLabel,
+  disabled = false,
   onSaved,
   scrollRef,
 }: {
   initial?: FarmerProfile | null;
   phoneNumber: string | null | undefined;
   submitLabel: string;
+  disabled?: boolean;
   /** Optional: the saved profile is already written to the shared query cache. */
   onSaved?: (profile: FarmerProfile) => void;
   /** The screen's ScrollView, so a failed submit can scroll to the first problem. */
   scrollRef: RefObject<ScrollViewInstance | null>;
 }) {
   const saveMutation = useSaveFarmDetails();
-  const saving = saveMutation.isPending;
+  const saving = saveMutation.isPending || disabled;
   const theme = useTheme();
   const [aadhaarName, setAadhaarName] = useState(initial?.aadhaarName ?? "");
   const [village, setVillage] = useState(initial?.village ?? "");
@@ -102,6 +109,17 @@ export function FarmDetailsForm({
   const [cocoaTreeCount, setCocoaTreeCount] = useState(
     initial?.cocoaTreeCount ? String(initial.cocoaTreeCount) : "",
   );
+  const touchedRef = useRef(false);
+
+  // If the profile arrives or refreshes before the farmer starts editing, hydrate the fields.
+  useEffect(() => {
+    if (!initial || touchedRef.current) return;
+    setAadhaarName(initial.aadhaarName ?? "");
+    setVillage(initial.village ?? "");
+    setMandal(initial.mandal ?? "");
+    setFarmSizeAcres(trimDecimal(initial.farmSizeAcres));
+    setCocoaTreeCount(initial.cocoaTreeCount ? String(initial.cocoaTreeCount) : "");
+  }, [initial]);
   // A failed save; field problems are shown under each field instead.
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors<FarmField>>({});
@@ -112,6 +130,7 @@ export function FarmDetailsForm({
   /** Updates a field and clears its error, since the farmer is fixing it. */
   function change(field: FarmField, set: (value: string) => void) {
     return (value: string) => {
+      touchedRef.current = true;
       set(value);
       setFieldErrors((current) => ({ ...current, [field]: undefined }));
     };

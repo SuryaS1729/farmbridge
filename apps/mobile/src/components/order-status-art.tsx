@@ -1,5 +1,6 @@
-import { useEffect, type ComponentProps, type ReactNode } from "react";
-import { StyleSheet, View } from "react-native";
+import { useIsScreenFocused as useIsFocused } from "@/hooks/use-screen-focused";
+import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
+import { AppState, StyleSheet, View } from "react-native";
 import Animated, {
   cancelAnimation,
   Easing,
@@ -24,21 +25,22 @@ const SIZE = 72;
 const TAU = Math.PI * 2;
 
 /**
- * A clock running 0 → 1 over `duration`, forever. With the phone's reduce-motion setting
- * on it stays at `rest`, a frame picked so each drawing still reads when it stands still.
+ * A clock running 0 → 1 over `duration`, forever while `active` is true.
+ * Pauses at `rest` when unfocused, backgrounded, or Reduce Motion is enabled.
  */
-function useLoop(duration: number, rest = 0.25) {
+function useLoop(duration: number, rest = 0.25, active = true) {
   const reduceMotion = useReducedMotion();
   const t = useSharedValue(rest);
   useEffect(() => {
-    if (reduceMotion) {
+    if (reduceMotion || !active) {
+      cancelAnimation(t);
       t.value = rest;
       return;
     }
     t.value = 0;
     t.value = withRepeat(withTiming(1, { duration, easing: Easing.linear }), -1, false);
     return () => cancelAnimation(t);
-  }, [duration, rest, reduceMotion, t]);
+  }, [duration, rest, active, reduceMotion, t]);
   return t;
 }
 
@@ -64,8 +66,8 @@ function Layer({ x, y, w, h, style, children }: {
 type Colors = { line: string; fill: string; pop: string; ink: string; tile: string; muted: string };
 
 /** A sheet of paper with a magnifying glass tracing a slow figure of eight over it. */
-function Reviewing({ c }: { c: Colors }) {
-  const t = useLoop(3200);
+function Reviewing({ c, active }: { c: Colors; active: boolean }) {
+  const t = useLoop(3200, 0.25, active);
   const lens = useAnimatedStyle(() => ({
     transform: [
       { translateX: Math.sin(t.value * TAU) * 9 },
@@ -99,8 +101,8 @@ function Reviewing({ c }: { c: Colors }) {
 }
 
 /** A price tag with an arrow rising past it, again and again: the price needs to go up. */
-function Revise({ c }: { c: Colors }) {
-  const t = useLoop(1600, 0.3);
+function Revise({ c, active }: { c: Colors; active: boolean }) {
+  const t = useLoop(1600, 0.3, active);
   const arrow = useAnimatedStyle(() => ({
     opacity: t.value < 0.7 ? 1 : 1 - (t.value - 0.7) / 0.3,
     transform: [{ translateY: 6 - t.value * 12 }],
@@ -147,8 +149,8 @@ function Sparkle({ t, x, y, phase, color }: { t: SharedValue<number>; x: number;
 }
 
 /** A green badge whose tick draws itself, while small stars twinkle around it. */
-function Accepted({ c }: { c: Colors }) {
-  const t = useLoop(2600, 0.6);
+function Accepted({ c, active }: { c: Colors; active: boolean }) {
+  const t = useLoop(2600, 0.6, active);
   // The tick draws in, holds, then fades so it can draw again.
   const tick = useAnimatedProps(() => {
     const draw = Math.min(1, Math.max(0, (t.value - 0.05) / 0.25));
@@ -187,8 +189,8 @@ function Accepted({ c }: { c: Colors }) {
 }
 
 /** A map pin hopping on the spot, its shadow shrinking as it rises. */
-function Address({ c }: { c: Colors }) {
-  const t = useLoop(1300, 0.5);
+function Address({ c, active }: { c: Colors; active: boolean }) {
+  const t = useLoop(1300, 0.5, active);
   const pin = useAnimatedStyle(() => ({
     transform: [{ translateY: -10 * Math.sin(t.value * Math.PI) }],
   }));
@@ -211,8 +213,8 @@ function Address({ c }: { c: Colors }) {
 }
 
 /** A calendar with one day marked and a ring pulsing out from it. */
-function Scheduled({ c }: { c: Colors }) {
-  const t = useLoop(2000, 0.35);
+function Scheduled({ c, active }: { c: Colors; active: boolean }) {
+  const t = useLoop(2000, 0.35, active);
   const ring = useAnimatedStyle(() => ({
     opacity: 0.9 * (1 - t.value),
     transform: [{ scale: 1 + t.value * 1.6 }],
@@ -244,8 +246,8 @@ function Scheduled({ c }: { c: Colors }) {
 }
 
 /** A little truck carrying cocoa pods, wheels turning, road rushing past. */
-function Pickup({ c }: { c: Colors }) {
-  const t = useLoop(900, 0.2);
+function Pickup({ c, active }: { c: Colors; active: boolean }) {
+  const t = useLoop(900, 0.2, active);
   const road = useAnimatedProps(() => ({ strokeDashoffset: t.value * 12 }));
   const body = useAnimatedStyle(() => ({
     transform: [{ translateY: -1.5 * Math.abs(Math.sin(t.value * TAU)) }],
@@ -293,8 +295,8 @@ function Pickup({ c }: { c: Colors }) {
 }
 
 /** A full sack of cocoa swaying gently, with a tick badge: it's been picked up. */
-function Collected({ c }: { c: Colors }) {
-  const t = useLoop(2800, 0);
+function Collected({ c, active }: { c: Colors; active: boolean }) {
+  const t = useLoop(2800, 0, active);
   const sway = useAnimatedStyle(() => ({ transform: [{ rotate: `${Math.sin(t.value * TAU) * 4}deg` }] }));
   const badge = useAnimatedStyle(() => ({ transform: [{ scale: 1 + 0.1 * Math.sin(t.value * TAU * 2) }] }));
   return (
@@ -352,8 +354,8 @@ function Coin({ c }: { c: Colors }) {
 }
 
 /** Coins dropping one after another into a wallet, which bumps as each lands: money is coming. */
-function Payment({ c }: { c: Colors }) {
-  const t = useLoop(1500, 0.45);
+function Payment({ c, active }: { c: Colors; active: boolean }) {
+  const t = useLoop(1500, 0.45, active);
   const coin = useAnimatedStyle(() => {
     // Falls with gravity for the first 60%, then is inside the wallet until the next drop.
     const fall = Math.min(1, t.value / 0.6);
@@ -380,8 +382,8 @@ function Payment({ c }: { c: Colors }) {
 }
 
 /** A full wallet with a tick badge and twinkling stars: every rupee has been paid. */
-function Paid({ c }: { c: Colors }) {
-  const t = useLoop(2600, 0.25);
+function Paid({ c, active }: { c: Colors; active: boolean }) {
+  const t = useLoop(2600, 0.25, active);
   const badge = useAnimatedStyle(() => ({ transform: [{ scale: 1 + 0.1 * Math.sin(t.value * TAU * 2) }] }));
   return (
     <>
@@ -403,8 +405,8 @@ function Paid({ c }: { c: Colors }) {
 }
 
 /** A faded sack with a cross badge, breathing slowly: nothing more will happen to this deal. */
-function Cancelled({ c }: { c: Colors }) {
-  const t = useLoop(3600, 0);
+function Cancelled({ c, active }: { c: Colors; active: boolean }) {
+  const t = useLoop(3600, 0, active);
   const badge = useAnimatedStyle(() => ({ opacity: 0.75 + 0.25 * Math.sin(t.value * TAU) }));
   return (
     <>
@@ -426,7 +428,7 @@ function Cancelled({ c }: { c: Colors }) {
   );
 }
 
-const ART: Record<OrderStage, (props: { c: Colors }) => ReactNode> = {
+const ART: Record<OrderStage, (props: { c: Colors; active: boolean }) => ReactNode> = {
   reviewing: Reviewing,
   needs_revision: Revise,
   accepted: Accepted,
@@ -442,8 +444,20 @@ const ART: Record<OrderStage, (props: { c: Colors }) => ReactNode> = {
 };
 
 /** A small looping picture of the order's stage, on a soft green tile. Decorative only. */
-export function OrderStatusArt({ stage }: { stage: OrderStage }) {
+export function OrderStatusArt({ stage, active = true }: { stage: OrderStage; active?: boolean }) {
   const theme = useTheme();
+  const isFocused = useIsFocused();
+  const [appActive, setAppActive] = useState(AppState.currentState === "active");
+
+  useEffect(() => {
+    if (!active || !isFocused) return;
+    setAppActive(AppState.currentState === "active");
+    const sub = AppState.addEventListener("change", (state) => {
+      setAppActive(state === "active");
+    });
+    return () => sub.remove();
+  }, [active, isFocused]);
+
   const Art = ART[stage];
   const c: Colors = {
     line: theme.accent,
@@ -459,7 +473,7 @@ export function OrderStatusArt({ stage }: { stage: OrderStage }) {
       importantForAccessibility="no-hide-descendants"
       style={[styles.tile, { backgroundColor: theme.accentSoft }]}
     >
-      <Art c={c} />
+      <Art c={c} active={active && isFocused && appActive} />
     </View>
   );
 }

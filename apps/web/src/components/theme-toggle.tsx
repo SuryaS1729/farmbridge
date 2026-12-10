@@ -8,6 +8,7 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { cue } from '@/lib/sound'
 import { useTheme, type ThemePreference } from '@/lib/theme'
 
 const options: ReadonlyArray<{ value: ThemePreference; label: string; Icon: typeof SunIcon }> = [
@@ -29,7 +30,10 @@ export function ThemeToggle() {
       <DropdownMenuContent align="end">
         <DropdownMenuRadioGroup
           value={preference}
-          onValueChange={(value) => setPreference(value as ThemePreference)}
+          onValueChange={(value) => {
+            cue('select', { emphasis: 'subtle' })
+            setPreference(value as ThemePreference)
+          }}
         >
           {options.map(({ value, label, Icon }) => (
             <DropdownMenuRadioItem key={value} value={value}>

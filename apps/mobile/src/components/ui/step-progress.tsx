@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { StyleSheet, View } from "react-native";
+import { StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 import Animated, {
   Easing,
   useAnimatedStyle,
@@ -28,10 +28,14 @@ export function StepProgress({
   step,
   total,
   fraction = 1,
+  showLabel = true,
+  style,
 }: {
   step: number;
   total: number;
   fraction?: number;
+  showLabel?: boolean;
+  style?: StyleProp<ViewStyle>;
 }) {
   const theme = useTheme();
   // One value for the whole form: 1.5 means the first bar full and the second half full.
@@ -45,7 +49,7 @@ export function StepProgress({
   }, [target, progress]);
 
   return (
-    <View style={styles.progress} accessibilityLabel={`Step ${step + 1} of ${total}`}>
+    <View style={[styles.progress, style]} accessibilityLabel={`Step ${step + 1} of ${total}`}>
       <View style={styles.bars}>
         {Array.from({ length: total }, (_, index) => (
           <Bar
@@ -57,9 +61,11 @@ export function StepProgress({
           />
         ))}
       </View>
-      <ThemedText type="label" themeColor="textSecondary">
-        STEP {step + 1} OF {total}
-      </ThemedText>
+      {showLabel ? (
+        <ThemedText type="label" themeColor="textSecondary">
+          STEP {step + 1} OF {total}
+        </ThemedText>
+      ) : null}
     </View>
   );
 }

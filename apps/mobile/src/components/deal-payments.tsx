@@ -22,7 +22,7 @@ export function DealPayments({ deal }: { deal: FarmerDeal }) {
       ? formatQuantity(deal.acceptedWeightQuintals, deal.acceptedWeightKg)
       : null;
   const outstanding =
-    deal.outstandingAmount && deal.outstandingAmount !== "0.00" ? deal.outstandingAmount : null;
+    deal.outstandingAmount && Number(deal.outstandingAmount) > 0 ? deal.outstandingAmount : null;
   const showBalance = deal.paymentStatus === "part_paid";
 
   // Nothing extra to show beyond the hero total if unpaid with full acceptance and no payments yet.
@@ -69,7 +69,7 @@ export function DealPayments({ deal }: { deal: FarmerDeal }) {
             <View
               key={payment.id}
               accessible
-              accessibilityLabel={`${formatRupeeAmount(payment.amount)} by ${paymentMethodLabel(payment.method)} on ${formatDateForIndia(payment.paidOn)}`}
+              accessibilityLabel={`${formatRupeeAmount(payment.amount)} by ${paymentMethodLabel(payment.method)} on ${formatDateForIndia(payment.paidOn)}${payment.reference ? `, reference ${payment.reference}` : ""}`}
               style={[
                 styles.payment,
                 index < deal.payments.length - 1 && {
@@ -80,7 +80,7 @@ export function DealPayments({ deal }: { deal: FarmerDeal }) {
             >
               <View style={styles.paymentText}>
                 <ThemedText type="smallBold">{formatDateForIndia(payment.paidOn)}</ThemedText>
-                <ThemedText type="small" themeColor="textSecondary">
+                <ThemedText type="small" themeColor="textSecondary" selectable={Boolean(payment.reference)}>
                   {paymentMethodLabel(payment.method)}
                   {payment.reference ? ` · Ref ${payment.reference}` : ""}
                 </ThemedText>

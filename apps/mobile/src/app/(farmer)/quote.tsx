@@ -1,3 +1,4 @@
+import { useIsScreenFocused as useIsFocused } from "@/hooks/use-screen-focused";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type ReactNode } from "react";
 import {
@@ -13,14 +14,12 @@ import { usePreventRemove } from "expo-router/react-navigation";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import {
-  AddressFields,
   emptyAddress,
   trimAddress,
   validateAddress,
 } from "@/components/address-fields";
-import { AddressPicker, BankAccountPicker, NEW_ADDRESS, NEW_BANK_ACCOUNT } from "@/components/address-picker";
+import { NEW_ADDRESS, NEW_BANK_ACCOUNT } from "@/components/address-picker";
 import {
-  BankAccountFields,
   emptyBankAccount,
   toBankAccountInput,
   useIfscBranch,
@@ -29,6 +28,7 @@ import {
   type BankAccountValues,
 } from "@/components/bank-account-fields";
 import { DatePicker } from "@/components/date-field";
+import { QuoteAddressSection, QuoteBankAccountSection } from "@/components/quote-selection-sheets";
 import {
   FieldError,
   FormError,
@@ -38,6 +38,7 @@ import {
 } from "@/components/form-errors";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Icon } from "@/components/ui/icon";
 import { InputField } from "@/components/ui/input-field";
 import { QuoteConfirmed } from "@/components/quote-confirmed";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -59,7 +60,6 @@ import {
   submitQuote,
   todayInIndia,
   bankAccountLine,
-  MAX_BANK_ACCOUNTS,
   type AddressInput,
   type FarmerOffer,
   type QuoteInput,
@@ -70,6 +70,7 @@ import {
   addressesQuery,
   bankAccountsQuery,
   loadState,
+  POLL_INTERVAL_MS,
   queryKeys,
   quotesQuery,
   todayPriceQuery,
@@ -260,12 +261,11 @@ function ReviewSection({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`Change ${title.toLowerCase()}`}
-          hitSlop={8}
+          hitSlop={10}
           onPress={onChange}
+          style={({ pressed }) => pressed && styles.pressed}
         >
-          <ThemedText type="smallBold" style={{ color: theme.accent }}>
-            Change
-          </ThemedText>
+          <Icon name="edit" size={16} color={theme.accent} />
         </Pressable>
       </View>
       {children}
@@ -276,6 +276,7 @@ function ReviewSection({
 export default function QuoteScreen() {
   const insets = useSafeAreaInsets();
   const theme = useTheme();
+  const isFocused = useIsFocused();
   const queryClient = useQueryClient();
   const [fields, setFields] = useState<QuoteFields>(emptyFields);
   // With ?offerId= this screen revises that open quote instead of making a new one. ?unit= is
@@ -314,7 +315,6 @@ export default function QuoteScreen() {
   // The quote being revised was decided or expired since the farmer opened it.
   const revisingClosed =
     Boolean(revisingId) && quotesResult.data !== undefined && !(revisingQuote && isOpenQuote(revisingQuote));
-  const waitingForQuote = Boolean(revisingId) && quotesResult.isPending;
   const needsRevision = revisingQuote?.status === "invalid_needs_revision";
   // Quotes come newest first; a new offer reuses the last one's quality and address.
   const lastQuote = revisingId ? null : quotesResult.data?.offers[0] ?? null;
@@ -370,7 +370,10 @@ export default function QuoteScreen() {
   const submitting = submitMutation.isPending;
 
   // Opening this screen refetches anything older than 30s, so the price shown is current.
-  const priceQuery = useQuery(todayPriceQuery);
+  const priceQuery = useQuery({
+    ...todayPriceQuery,
+    refetchInterval: isFocused ? POLL_INTERVAL_MS : false,
+  });
   const price = priceQuery.data?.price ?? null;
 
   // A new offer starts at today's base price: the lowest price that will be accepted,
@@ -384,18 +387,19 @@ export default function QuoteScreen() {
   }
 
   // Price × quantity in kg, as a rough guide. The real amount depends on the weight at pickup.
-  const quantityKg = Number(fields.quantity) * (quantityUnit === "quintal" ? 100 : 1);
-  const estimatedTotal = Number(fields.offeredPricePerKg) * quantityKg;
+  const trimmedQuantity = fields.quantity.trim();
+  const trimmedPrice = fields.offeredPricePerKg.trim();
+  const quantityKg = Number(trimmedQuantity) * (quantityUnit === "quintal" ? 100 : 1);
+  const estimatedTotal = Number(trimmedPrice) * quantityKg;
   const hasEstimate = Number.isFinite(estimatedTotal) && estimatedTotal > 0;
   // The price is always per kg, but the quantity can be in quintals. Spell out the conversion
   // so the farmer can see how the per-kg price and the quantity make the estimate.
-  const pricePerKg = Number(fields.offeredPricePerKg);
-  const hasPrice = Number.isFinite(pricePerKg) && pricePerKg > 0;
-  const quantityLabel = `${fields.quantity} ${quantityUnit === "quintal" ? "quintals" : "kg"}`;
+  const quantityUnitWord =
+    quantityUnit === "quintal" ? (Number(trimmedQuantity) === 1 ? "quintal" : "quintals") : "kg";
+  const quantityLabel = `${trimmedQuantity} ${quantityUnitWord}`;
   const estimateWorking =
     (quantityUnit === "quintal" ? `${quantityLabel} = ${formatAmount(quantityKg)} kg` : `${formatAmount(quantityKg)} kg`) +
-    ` × ₹${fields.offeredPricePerKg}/kg`;
-  const pricePerQuintal = hasPrice ? formatRupees(pricePerKg * 100) : "";
+    ` × ₹${trimmedPrice}/kg`;
   const { loading: loadingPrice, error: priceError } = loadState(
     priceQuery,
     "Could not load today's cocoa price.",
@@ -419,11 +423,11 @@ export default function QuoteScreen() {
   ) {
     const saved = addressQuery.data.addresses;
     const previousLocation = revisingQuote?.offerPickupLocation ?? lastQuote?.offerPickupLocation ?? null;
-    const preferred =
-      saved.find((a) => previousLocation !== null && a.address === previousLocation) ??
-      saved.find((a) => a.isDefault) ??
-      saved[0];
+    const matchedPrevious = saved.find((a) => previousLocation !== null && a.address === previousLocation);
+    const preferred = matchedPrevious ?? saved.find((a) => a.isDefault) ?? saved[0];
     setSelectedAddressId(preferred ? preferred.id : NEW_ADDRESS);
+    // If the quote's previous address was deleted, allow saving the replacement choice.
+    if (revisingQuote && !matchedPrevious) setDirty(true);
   }
 
   const bankQuery = useQuery(bankAccountsQuery);
@@ -443,20 +447,27 @@ export default function QuoteScreen() {
   ) {
     const saved = bankQuery.data.accounts;
     const previousId = revisingQuote?.bankAccount?.id ?? lastQuote?.bankAccount?.id ?? null;
-    const preferred =
-      saved.find((account) => account.id === previousId) ?? saved.find((account) => account.isDefault) ?? saved[0];
+    const matchedPrevious = saved.find((account) => account.id === previousId);
+    const preferred = matchedPrevious ?? saved.find((account) => account.isDefault) ?? saved[0];
     setSelectedBankId(preferred ? preferred.id : NEW_BANK_ACCOUNT);
+    // If the quote's previous bank account was removed, allow saving the replacement choice.
+    if (revisingQuote && !matchedPrevious) setDirty(true);
     // A farmer's first account gets a ready-made name; a further one is named by them.
     if (saved.length > 0) setNewBank(emptyBankAccount(false));
   }
 
+  const waitingForQuote =
+    quotesResult.isPending || (Boolean(revisingId) && (addressesLoading || bankLoading));
+
   const usingNewBank = selectedBankId === NEW_BANK_ACCOUNT;
   const selectedBank = bankAccounts.find((account) => account.id === selectedBankId) ?? null;
   const bankSummary = usingNewBank
-    ? `${newBank.label.trim()} · XXXX ${newBank.accountNumber.slice(-4)}`
+    ? newBank.accountNumber.trim()
+      ? `${newBank.label.trim() || "New account"} · XXXX ${newBank.accountNumber.trim().slice(-4)}`
+      : "Not set"
     : selectedBank
       ? bankAccountLine(selectedBank)
-      : "";
+      : "Not set";
   const bankFieldErrors = Object.fromEntries(
     BANK_ERROR_KEYS.map((key) => [key.slice("bank_".length), fieldErrors[key]]),
   ) as FieldErrors<BankAccountField>;
@@ -464,10 +475,12 @@ export default function QuoteScreen() {
   const usingNewAddress = selectedAddressId === NEW_ADDRESS;
   const selectedAddress = addresses.find((a) => a.id === selectedAddressId) ?? null;
   const pickupSummary = usingNewAddress
-    ? `${newAddress.label.trim()} — ${newAddress.address.trim()}`
+    ? newAddress.address.trim()
+      ? `${newAddress.label.trim() || "New address"} — ${newAddress.address.trim()}`
+      : "Not set"
     : selectedAddress
       ? `${selectedAddress.label} — ${selectedAddress.address}`
-      : "";
+      : "Not set";
 
   // How much of the current step is filled in, for the progress bar at the top. Each answered
   // field moves it along; a step with every field answered fills its bar.
@@ -517,8 +530,11 @@ export default function QuoteScreen() {
   /** Switches units and converts the amount already typed, instead of clearing it. */
   function changeUnit(unit: QuantityUnit) {
     if (unit === quantityUnit) return;
-    const converted = shiftDecimal(fields.quantity, unit === "kg" ? 2 : -2);
     setQuantityUnit(unit);
+    if (fields.quantity.trim() === "") return;
+    const converted = shiftDecimal(fields.quantity, unit === "kg" ? 2 : -2);
+    // If the input isn't a plain decimal yet (e.g. "2,5"), keep it so the farmer can fix it.
+    if (converted === "") return;
     setField("quantity", converted);
     // e.g. 250.5 kg is 2.505 quintals, more decimals than quintals allow: say so now, not at Review.
     if (unit === "quintal" && /\.\d{3,}$/.test(converted)) {
@@ -591,14 +607,17 @@ export default function QuoteScreen() {
       errors.offeredPricePerKg = "Enter your price in rupees, for example 250 or 250.50.";
     } else if (price && Number(offeredPrice) < Number(price.basePricePerKg)) {
       // The server checks this too; catching it here saves a round trip and a confusing late error.
-      errors.offeredPricePerKg = `Your price must be at least today's base price of ₹${formatPricePerKg(price.basePricePerKg)} per kg.`;
+      const minOffer = offerPriceFromBase(price.basePricePerKg);
+      errors.offeredPricePerKg = `Your price must be at least ₹${minOffer} per kg (today's base price).`;
     }
-    const moisture = Number(fields.moisturePercent);
-    if (fields.moisturePercent.trim() === "" || !Number.isFinite(moisture) || moisture < 0 || moisture > 100) {
+    const moistureRaw = fields.moisturePercent.trim();
+    const moisture = Number(moistureRaw);
+    if (!/^\d{1,3}(?:\.\d{1,2})?$/.test(moistureRaw) || !Number.isFinite(moisture) || moisture < 0 || moisture > 100) {
       errors.moisturePercent = "Enter moisture as a percentage from 0 to 100, for example 7.5.";
     }
-    const beanCount = Number(fields.beanCountPer100g);
-    if (fields.beanCountPer100g.trim() === "" || !Number.isFinite(beanCount) || beanCount <= 0) {
+    const beanRaw = fields.beanCountPer100g.trim();
+    const beanCount = Number(beanRaw);
+    if (!/^\d{1,5}(?:\.\d{1,2})?$/.test(beanRaw) || !Number.isFinite(beanCount) || beanCount <= 0) {
       errors.beanCountPer100g = "Enter how many beans are in 100 g, for example 110.";
     }
     if (!fields.readyOn) {
@@ -750,19 +769,27 @@ export default function QuoteScreen() {
           <View style={styles.topline}>
             <Pressable
               accessibilityRole="button"
-              onPress={() => router.back()}
-              hitSlop={8}
-              style={styles.backButton}
+              accessibilityLabel="Go back"
+              onPress={() => (router.canGoBack() ? router.back() : router.replace("/(farmer)/(tabs)"))}
+              hitSlop={10}
+              style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
             >
-              <ThemedText type="smallBold">← Back</ThemedText>
+              <Icon name="arrowBack" size={22} color={theme.text} />
             </Pressable>
+            {inForm && step !== REVIEW && !revising ? (
+              <StepProgress
+                step={step}
+                total={STEP_TITLES.length}
+                fraction={stepFraction}
+                showLabel={false}
+                style={styles.progressBar}
+              />
+            ) : null}
           </View>
         ) : null}
 
         {submitted ? null : <View style={styles.header}>
-          {inForm && step !== REVIEW && !revising ? (
-            <StepProgress step={step} total={STEP_TITLES.length} fraction={stepFraction} />
-          ) : step === REVIEW ? null : (
+          {inForm && step !== REVIEW && !revising ? null : step === REVIEW ? null : (
             <ThemedText type="label" themeColor="textSecondary">
               {revisingId ? "SELL COCOA · CHANGE QUOTE" : "SELL COCOA"}
             </ThemedText>
@@ -783,7 +810,7 @@ export default function QuoteScreen() {
             }
             rows={[
               { label: "Quantity", value: quantityLabel },
-              { label: "Your price", value: `₹${fields.offeredPricePerKg} per kg` },
+              { label: "Your price", value: `₹${trimmedPrice} per kg` },
               ...(hasEstimate ? [{ label: "Estimated value", value: formatRupees(estimatedTotal) }] : []),
               ...(fields.readyOn ? [{ label: "Ready on", value: formatDateForIndia(fields.readyOn) }] : []),
             ]}
@@ -821,7 +848,13 @@ export default function QuoteScreen() {
             <Button
               label="Change my open quote  →"
               onPress={() => {
-                // Re-pick the address and bank account from the open quote once its details load.
+                // Reset all new-offer state so the revise flow hydrates cleanly from the open quote.
+                setPrefilled(false);
+                setQualityChecked(false);
+                setQualityFromLastQuote(false);
+                setPricePrefilled(false);
+                setDirty(false);
+                setFieldErrors({});
                 setSelectedAddressId(null);
                 setSelectedBankId(null);
                 setError(null);
@@ -881,13 +914,14 @@ export default function QuoteScreen() {
                   value={fields.offeredPricePerKg}
                   onChangeText={(value) => setField("offeredPricePerKg", value)}
                   placeholder={offerPriceFromBase(price.basePricePerKg)}
+                  hint={`Today's base: ₹${offerPriceFromBase(price.basePricePerKg)}/kg`}
                   prefix="₹"
                   unit="/kg"
                   returnKeyType="done"
                   keyboardType="decimal-pad"
                 />
                 {hasEstimate ? (
-                  <View style={[styles.totalBox, { backgroundColor: theme.accentSoft }]}>
+                  <View style={[styles.totalBox, { backgroundColor: theme.accentCard }]}>
                     <ThemedText type="label" themeColor="textSecondary">
                       ESTIMATED VALUE
                     </ThemedText>
@@ -950,6 +984,7 @@ export default function QuoteScreen() {
                     open={datePickerOpen}
                     value={readyChoice === "other" ? fields.readyOn : ""}
                     minimumDate={today}
+                    title="When will it be ready?"
                     onChoose={(value) => {
                       setDatePickerOpen(false);
                       setField("readyOn", value);
@@ -970,50 +1005,44 @@ export default function QuoteScreen() {
                       <Button label="Retry" variant="outline" onPress={() => void addressQuery.refetch()} />
                     </>
                   ) : (
-                    <>
-                      {addresses.length > 0 ? (
-                        <AddressPicker
-                          addresses={addresses}
-                          selectedId={selectedAddressId}
-                          onSelect={(id) => {
-                            setSelectedAddressId(id);
-                            setDirty(true);
-                            setFieldErrors((current) => ({
-                              ...current,
-                              pickupAddress: undefined,
-                              addressLabel: undefined,
-                              addressText: undefined,
-                            }));
-                          }}
-                          allowNew
-                        />
-                      ) : (
-                        <ThemedText type="small" themeColor="textSecondary">
-                          Add the address the driver should come to. We&apos;ll save it for next time.
-                        </ThemedText>
-                      )}
-                      <FieldError message={fieldErrors.pickupAddress} />
-                      {usingNewAddress ? (
-                        // The scroll target for a problem in the new address's name or text.
-                        <View
-                          ref={(node) => {
-                            fieldRef("addressLabel")(node);
-                            fieldRef("addressText")(node);
-                          }}
-                        >
-                          <AddressFields
-                            value={newAddress}
-                            onChange={(value, changed) => {
-                              setNewAddress(value);
-                              setDirty(true);
-                              const key = changed === "label" ? "addressLabel" : "addressText";
-                              setFieldErrors((current) => ({ ...current, [key]: undefined }));
-                            }}
-                            errors={{ label: fieldErrors.addressLabel, address: fieldErrors.addressText }}
-                          />
-                        </View>
-                      ) : null}
-                    </>
+                    <QuoteAddressSection
+                      addresses={addresses}
+                      selectedId={selectedAddressId}
+                      newAddress={newAddress}
+                      pickupError={fieldErrors.pickupAddress}
+                      addressErrors={{ label: fieldErrors.addressLabel, address: fieldErrors.addressText }}
+                      onSelectSaved={(id) => {
+                        setSelectedAddressId(id);
+                        setDirty(true);
+                        setFieldErrors((current) => ({
+                          ...current,
+                          pickupAddress: undefined,
+                          addressLabel: undefined,
+                          addressText: undefined,
+                        }));
+                      }}
+                      onCommitNew={(address) => {
+                        setNewAddress(address);
+                        setSelectedAddressId(NEW_ADDRESS);
+                        setDirty(true);
+                        setFieldErrors((current) => ({
+                          ...current,
+                          pickupAddress: undefined,
+                          addressLabel: undefined,
+                          addressText: undefined,
+                        }));
+                      }}
+                      onChangeInlineNew={(value, changed) => {
+                        setNewAddress(value);
+                        setDirty(true);
+                        const key = changed === "label" ? "addressLabel" : "addressText";
+                        setFieldErrors((current) => ({ ...current, [key]: undefined }));
+                      }}
+                      inlineNewRef={(node) => {
+                        fieldRef("addressLabel")(node);
+                        fieldRef("addressText")(node);
+                      }}
+                    />
                   )}
                 </View>
               </Card>
@@ -1031,50 +1060,46 @@ export default function QuoteScreen() {
                       <Button label="Retry" variant="outline" onPress={() => void bankQuery.refetch()} />
                     </>
                   ) : (
-                    <>
-                      {bankAccounts.length > 0 ? (
-                        <BankAccountPicker
-                          accounts={bankAccounts}
-                          selectedId={selectedBankId}
-                          onSelect={(id) => {
-                            setSelectedBankId(id);
-                            setDirty(true);
-                            setFieldErrors((current) => {
-                              const next = { ...current, bankAccount: undefined };
-                              for (const key of BANK_ERROR_KEYS) next[key] = undefined;
-                              return next;
-                            });
-                          }}
-                          allowNew={bankAccounts.length < MAX_BANK_ACCOUNTS}
-                        />
-                      ) : (
-                        <ThemedText type="small" themeColor="textSecondary">
-                          Add the bank account we should send your money to once your cocoa is collected and
-                          checked. We&apos;ll save it for next time.
-                        </ThemedText>
-                      )}
-                      <FieldError message={fieldErrors.bankAccount} />
-                      {usingNewBank ? (
-                        <BankAccountFields
-                          value={newBank}
-                          onChange={(value, changed) => {
-                            setNewBank(value);
-                            setDirty(true);
-                            setFieldErrors((current) => ({ ...current, [`bank_${changed}`]: undefined }));
-                          }}
-                          errors={bankFieldErrors}
-                          ifscHint={branch.hint}
-                          fieldRef={(key) => fieldRef(`bank_${key}`)}
-                        />
-                      ) : null}
-                    </>
+                    <QuoteBankAccountSection
+                      accounts={bankAccounts}
+                      selectedId={selectedBankId}
+                      newBank={newBank}
+                      ifscHint={branch.hint}
+                      bankError={fieldErrors.bankAccount}
+                      bankFieldErrors={bankFieldErrors}
+                      onSelectSaved={(id) => {
+                        setSelectedBankId(id);
+                        setDirty(true);
+                        setFieldErrors((current) => {
+                          const next = { ...current, bankAccount: undefined };
+                          for (const key of BANK_ERROR_KEYS) next[key] = undefined;
+                          return next;
+                        });
+                      }}
+                      onCommitNew={(bank) => {
+                        setNewBank(bank);
+                        setSelectedBankId(NEW_BANK_ACCOUNT);
+                        setDirty(true);
+                        setFieldErrors((current) => {
+                          const next = { ...current, bankAccount: undefined };
+                          for (const key of BANK_ERROR_KEYS) next[key] = undefined;
+                          return next;
+                        });
+                      }}
+                      onChangeInlineNew={(value, changed) => {
+                        setNewBank(value);
+                        setDirty(true);
+                        setFieldErrors((current) => ({ ...current, [`bank_${changed}`]: undefined }));
+                      }}
+                      inlineFieldRef={(key) => fieldRef(`bank_${key}`)}
+                    />
                   )}
                 </View>
               </Card>
             ) : (
               <View style={styles.reviewWrap}>
                 <Card style={styles.formCard}>
-                  <View style={[styles.totalBox, { backgroundColor: theme.accentSoft }]}>
+                  <View style={[styles.totalBox, { backgroundColor: theme.accentCard }]}>
                     <ThemedText type="label" themeColor="textSecondary">
                       ESTIMATED VALUE
                     </ThemedText>
@@ -1091,8 +1116,8 @@ export default function QuoteScreen() {
                     <ReviewRow label="Price" value={`₹${fields.offeredPricePerKg.trim()} / kg`} />
                   </ReviewSection>
                   <ReviewSection title="QUALITY" onChange={() => showStep(1, true)}>
-                    <ReviewRow label="Moisture" value={`${fields.moisturePercent}%`} />
-                    <ReviewRow label="Bean count" value={`${fields.beanCountPer100g} / 100 g`} />
+                    <ReviewRow label="Moisture" value={`${fields.moisturePercent.trim()}%`} />
+                    <ReviewRow label="Bean count" value={`${fields.beanCountPer100g.trim()} / 100 g`} />
                   </ReviewSection>
                   <ReviewSection title="PICKUP" onChange={() => showStep(2, true)}>
                     <ReviewRow label="Ready on" value={fields.readyOn ? formatDateForIndia(fields.readyOn) : ""} />
@@ -1168,6 +1193,7 @@ export default function QuoteScreen() {
         destructive
         onClose={() => setConfirmingDiscard(false)}
         onConfirm={() => {
+          setConfirmingDiscard(false);
           setDiscarding(true);
           replayBack.current?.();
         }}
@@ -1184,8 +1210,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: Space.page,
   },
   header: { gap: Space.two },
-  topline: { flexDirection: "row", alignItems: "center" },
-  backButton: { paddingVertical: Space.two, paddingRight: Space.four },
+  topline: { flexDirection: "row", alignItems: "center", gap: Space.three },
+  progressBar: { flex: 1 },
+  backButton: {
+    width: 36,
+    height: 36,
+    alignItems: "center",
+    justifyContent: "center",
+    marginLeft: -Space.two,
+  },
+  pressed: { opacity: 0.7 },
   formCard: { gap: Space.four, padding: Space.four },
   field: { gap: Space.two },
   labelRow: {

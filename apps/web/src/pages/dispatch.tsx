@@ -179,13 +179,14 @@ export function DispatchPage() {
         </div>
       </div>
 
-      <div className="mb-6 flex flex-wrap gap-1" role="group" aria-label="Filter dispatch range">
+      <div className="mb-6 flex flex-wrap gap-1" role="group" aria-label="Filter dispatch range" data-cuelume-emphasis="subtle">
         {(['today', 'overdue', 'upcoming', 'all'] as const).map((item) => (
           <Button
             key={item}
             size="sm"
             variant={range === item ? 'secondary' : 'ghost'}
             aria-pressed={range === item}
+            data-cuelume-select=""
             onClick={() => setRange(item)}
           >
             {rangeLabels[item]}

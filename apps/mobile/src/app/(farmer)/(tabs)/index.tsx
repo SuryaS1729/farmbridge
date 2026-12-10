@@ -1,3 +1,4 @@
+import { useIsScreenFocused as useIsFocused } from "@/hooks/use-screen-focused";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import {
@@ -14,6 +15,7 @@ import { FarmerAvatar } from "@/components/farmer-avatar";
 import { LivePriceCard, type PriceUnit } from "@/components/live-price-card";
 import { OrderCarousel, OrderStatusCard } from "@/components/order-status-card";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { Icon } from "@/components/ui/icon";
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
@@ -22,28 +24,44 @@ import { useRefreshOnFocus } from "@/hooks/use-refresh-on-focus";
 import { useTheme } from "@/hooks/use-theme";
 import { findOpenQuote } from "@/lib/farmbridge-api";
 import { findOrderStatuses } from "@/lib/order-status";
-import { profileQuery, queryKeys, quotesQuery, todayPriceQuery } from "@/lib/queries";
+import { loadState, POLL_INTERVAL_MS, profileQuery, queryKeys, quotesQuery, todayPriceQuery } from "@/lib/queries";
 
 export default function FarmerHomeScreen() {
   const insets = useSafeAreaInsets();
   const theme = useTheme();
+  const isFocused = useIsFocused();
   const [priceUnit, setPriceUnit] = useState<PriceUnit>("kg");
 
   // Returning to the app refetches via the global focusManager; returning to this
-  // tab from another screen refetches here. Both only fire once the price is 30s old.
-  const priceQuery = useQuery(todayPriceQuery);
+  // tab from another screen refetches here. Polling pauses whenever another tab or screen is on top.
+  const priceQuery = useQuery({
+    ...todayPriceQuery,
+    refetchInterval: isFocused ? POLL_INTERVAL_MS : false,
+  });
   // Quotes too: an open quote replaces "Make a cocoa offer", since only one is allowed at a time.
-  const quotesResult = useQuery(quotesQuery);
+  const quotesResult = useQuery({
+    ...quotesQuery,
+    refetchInterval: isFocused ? POLL_INTERVAL_MS : false,
+  });
   useRefreshOnFocus(queryKeys.todayPrice, queryKeys.quotes);
   const price = priceQuery.data?.price ?? null;
   const openQuote = findOpenQuote(quotesResult.data?.offers);
   // The open quote and active deals, each with its stage; the most urgent comes first.
   const orders = findOrderStatuses(quotesResult.data?.offers);
+  const { loading: loadingQuotes, error: quotesError } = loadState(
+    quotesResult,
+    "Could not load your quotes and deals.",
+  );
 
   // Already cached by the onboarding check in _layout, so this costs no extra request.
   const profile = useQuery(profileQuery);
-  const firstName = profile.data?.profile?.aadhaarName?.trim().split(/\s+/)[0];
+  // South Indian Aadhaar names often begin with initials (e.g. "K. Venkata Rao" or "M S Reddy");
+  // pick the first full word (>2 letters) so we greet "Venkata" rather than "K.".
+  const nameTokens = profile.data?.profile?.aadhaarName?.trim().split(/\s+/).filter(Boolean) ?? [];
+  const firstName =
+    nameTokens.find((token) => token.replace(/[^a-zA-Z]/g, "").length > 2) ?? nameTokens[0];
   const loadingPrice = priceQuery.isPending;
+  const priceUnavailable = !price || priceQuery.isError;
   const [refreshing, setRefreshing] = useState(false);
 
   async function onRefresh() {
@@ -102,7 +120,7 @@ export default function FarmerHomeScreen() {
               label="Make a cocoa offer  →"
               // Opens the form in the unit the farmer is viewing the price in.
               onPress={() => router.push(`../quote?unit=${priceUnit}`)}
-              disabled={!price}
+              disabled={priceUnavailable || loadingQuotes}
             />
           )}
           <Pressable
@@ -130,9 +148,19 @@ export default function FarmerHomeScreen() {
         </Pressable>
 
         {orders.length === 1 ? (
-          <OrderStatusCard status={orders[0]} actionDisabled={!price || loadingPrice} />
+          <OrderStatusCard status={orders[0]} actionDisabled={priceUnavailable || loadingPrice} />
         ) : orders.length > 1 ? (
-          <OrderCarousel orders={orders} actionDisabled={!price || loadingPrice} />
+          <OrderCarousel orders={orders} actionDisabled={priceUnavailable || loadingPrice} />
+        ) : quotesError && !quotesResult.data ? (
+          <Card style={styles.errorCard}>
+            <ThemedText themeColor="textSecondary">{quotesError}</ThemedText>
+            <Button
+              label="Try again"
+              variant="outline"
+              onPress={() => void quotesResult.refetch()}
+              loading={quotesResult.isFetching}
+            />
+          </Card>
         ) : null}
       </ScrollView>
     </ThemedView>
@@ -183,5 +211,8 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: Space.one,
     paddingVertical: Space.one,
+  },
+  errorCard: {
+    gap: Space.three,
   },
 });

@@ -82,7 +82,7 @@ export function useScrollToField(scrollRef: RefObject<ScrollViewInstance | null>
     const field = fields.current.get(target.key);
     const scroll = scrollRef.current;
     // Measure against the scroll content, not the visible frame, to get the field's scroll offset.
-    const content = scroll?.getInnerViewRef();
+    const content = scroll?.getInnerViewRef?.();
     if (!field || !scroll || !content) return;
     field.measureLayout(content, (_x, y) => {
       scroll.scrollTo({ y: Math.max(0, y - Space.six), animated: true });

@@ -69,13 +69,14 @@ export function PriceHistoryCard() {
             ) : null}
           </CardDescription>
         </div>
-        <div className="flex gap-1" role="group" aria-label="Price history range">
+        <div className="flex gap-1" role="group" aria-label="Price history range" data-cuelume-emphasis="subtle">
           {RANGES.map((r) => (
             <Button
               key={r.value}
               size="sm"
               variant={range === r.value ? 'default' : 'outline'}
               aria-pressed={range === r.value}
+              data-cuelume-select=""
               onClick={() => setRange(r.value)}
             >
               {r.label}

@@ -21,7 +21,7 @@ export function Card({ children, style, tone = "paper", ...props }: CardProps) {
         styles.card,
         {
           backgroundColor: isDark ? theme.darkSurface : theme.backgroundElement,
-          borderColor: isDark ? theme.darkSurface : theme.border,
+          borderColor: theme.border,
         },
         style,
       ]}

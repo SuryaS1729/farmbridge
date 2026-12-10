@@ -36,14 +36,21 @@ export function Button({
     variant === "accent"
       ? theme.accent
       : variant === "ink"
-        ? theme.ink
+        ? theme.text
         : theme.backgroundElement;
-  const textColor = variant === "outline" ? theme.text : theme.paper;
+  const textColor =
+    variant === "accent"
+      ? theme.accentText
+      : variant === "ink"
+        ? theme.backgroundElement
+        : theme.text;
   const borderColor = variant === "outline" ? theme.border : backgroundColor;
 
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled: isDisabled, busy: loading }}
       onPress={onPress}
       disabled={isDisabled}
       style={({ pressed }) => [
@@ -54,14 +61,9 @@ export function Button({
       ]}
     >
       {loading ? (
-        <ActivityIndicator
-          color={variant === "accent" ? theme.accentText : textColor}
-        />
+        <ActivityIndicator color={textColor} />
       ) : (
-        <ThemedText
-          type="smallBold"
-          style={{ color: variant === "accent" ? theme.accentText : textColor }}
-        >
+        <ThemedText type="smallBold" style={{ color: textColor }}>
           {label}
         </ThemedText>
       )}

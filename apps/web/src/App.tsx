@@ -5,6 +5,7 @@ import { ErrorBoundary } from '@/components/error-boundary'
 import { AdminAuthContext } from '@/lib/admin-auth'
 import { apiRequest, getErrorMessage, setUnauthorizedHandler, type AdminSession } from '@/lib/api'
 import { queryClient } from '@/lib/queries'
+import { bindSounds } from '@/lib/sound'
 import { LoginPage } from '@/pages/login'
 import { router } from '@/router'
 
@@ -42,6 +43,8 @@ function App() {
       active = false
     }
   }, [checkAdminSession])
+
+  useEffect(() => bindSounds(), [])
 
   useEffect(() => {
     setUnauthorizedHandler(() => {

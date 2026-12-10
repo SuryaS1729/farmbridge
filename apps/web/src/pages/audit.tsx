@@ -92,13 +92,14 @@ export function AuditLogPage() {
 
       <Card>
         <CardContent className="grid gap-4">
-          <div className="flex flex-wrap gap-1" role="group" aria-label="Filter audit category">
+          <div className="flex flex-wrap gap-1" role="group" aria-label="Filter audit category" data-cuelume-emphasis="subtle">
             {(['all', 'offers', 'bank', 'prices'] as const).map((item) => (
               <Button
                 key={item}
                 size="sm"
                 variant={category === item ? 'secondary' : 'ghost'}
                 aria-pressed={category === item}
+                data-cuelume-select=""
                 onClick={() => {
                   setCategory(item)
                   setOffset(0)

@@ -1,5 +1,6 @@
 import { Image } from "expo-image";
-import { useEffect, useState } from "react";
+import { StatusBar } from "expo-status-bar";
+import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   AppState,
@@ -24,6 +25,7 @@ import { ThemedText } from "@/components/themed-text";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Palette, Radius, Space } from "@/constants/theme";
+import { cleanupTempImageUri } from "@/lib/avatar-image";
 import { playSuccessHaptic } from "@/lib/haptics";
 
 export type CameraCaptureModalProps = {
@@ -41,7 +43,16 @@ function toFileUri(path: string) {
   return path.startsWith("file://") ? path : `file://${path}`;
 }
 
-export function CameraCaptureModal({
+/**
+ * Only mount the camera hooks, native PhotoOutput, and AppState listeners while the
+ * modal is actually visible, so Profile / Onboarding don't hold camera resources idle.
+ */
+export function CameraCaptureModal(props: CameraCaptureModalProps) {
+  if (!props.visible) return null;
+  return <CameraCaptureModalContent {...props} />;
+}
+
+function CameraCaptureModalContent({
   visible,
   onClose,
   onCaptured,
@@ -57,6 +68,12 @@ export function CameraCaptureModal({
   const [capturedUri, setCapturedUri] = useState<string | null>(null);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [appActive, setAppActive] = useState(AppState.currentState === "active");
+  const [stageSize, setStageSize] = useState({ width: screenWidth, height: screenHeight });
+
+  const mountedRef = useRef(true);
+  const capturedUriRef = useRef<string | null>(null);
+  const confirmedRef = useRef(false);
+  capturedUriRef.current = capturedUri;
 
   const frontDevice = useCameraDevice("front");
   const backDevice = useCameraDevice("back");
@@ -68,7 +85,19 @@ export function CameraCaptureModal({
     containerFormat: "jpeg",
     quality: 0.9,
     qualityPrioritization: "balanced",
+    targetResolution: { width: 1280, height: 960 },
   });
+
+  // Track mount lifetime and delete any unconfirmed captured file on unmount.
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (!confirmedRef.current && capturedUriRef.current) {
+        cleanupTempImageUri(capturedUriRef.current);
+      }
+    };
+  }, []);
 
   // Pause the hardware camera whenever the app goes to the background.
   useEffect(() => {
@@ -78,22 +107,19 @@ export function CameraCaptureModal({
     return () => sub.remove();
   }, []);
 
-  // Reset modal state and request permission when opened.
+  // Request camera permission when opened.
   useEffect(() => {
-    if (!visible) {
-      setCapturedUri(null);
-      setCameraError(null);
-      setCapturing(false);
-      return;
-    }
     if (!hasPermission && canRequestPermission) {
       void requestPermission();
     }
-  }, [visible, hasPermission, canRequestPermission, requestPermission]);
+  }, [hasPermission, canRequestPermission, requestPermission]);
 
-  const guideDiameter = Math.min(screenWidth - Space.page * 2, 300);
+  const stageWidth = stageSize.width || screenWidth;
+  const stageHeight = stageSize.height || screenHeight;
+  const guideDiameter = Math.min(stageWidth - Space.page * 2, 300);
   const guideRadius = guideDiameter / 2;
-  const guideCenterY = screenHeight * 0.44;
+  // Center vertically at 50% so the circular guide matches prepareAvatarImage's center crop.
+  const guideCenterY = stageHeight * 0.5;
 
   function toggleFacing() {
     setFlash("off");
@@ -102,6 +128,13 @@ export function CameraCaptureModal({
 
   function toggleFlash() {
     setFlash((current) => (current === "off" ? "on" : current === "on" ? "auto" : "off"));
+  }
+
+  function retakePhoto() {
+    if (capturedUri) {
+      cleanupTempImageUri(capturedUri);
+    }
+    setCapturedUri(null);
   }
 
   async function takePhoto() {
@@ -117,26 +150,45 @@ export function CameraCaptureModal({
         },
         {},
       );
+      const uri = toFileUri(photoFile.filePath);
+      if (!mountedRef.current) {
+        cleanupTempImageUri(uri);
+        return;
+      }
       playSuccessHaptic();
-      setCapturedUri(toFileUri(photoFile.filePath));
-    } catch (error) {
-      setCameraError(
-        error instanceof Error ? error.message : "Could not capture photo. Please try again.",
-      );
+      setCapturedUri(uri);
+    } catch {
+      if (mountedRef.current) {
+        setCameraError("Could not take photo. Please try again.");
+      }
     } finally {
-      setCapturing(false);
+      if (mountedRef.current) {
+        setCapturing(false);
+      }
     }
   }
 
   function confirmPhoto() {
     if (!capturedUri) return;
     const uri = capturedUri;
+    confirmedRef.current = true;
     setCapturedUri(null);
     onCaptured(uri);
   }
 
+  function handleClose() {
+    if (capturedUri) {
+      cleanupTempImageUri(capturedUri);
+      setCapturedUri(null);
+    }
+    onClose();
+  }
+
   function switchToGallery() {
-    setCapturedUri(null);
+    if (capturedUri) {
+      cleanupTempImageUri(capturedUri);
+      setCapturedUri(null);
+    }
     onClose();
     onChooseFromGallery?.();
   }
@@ -147,8 +199,12 @@ export function CameraCaptureModal({
       animationType="slide"
       presentationStyle="fullScreen"
       statusBarTranslucent
-      onRequestClose={onClose}
+      onRequestClose={() => {
+        if (capturedUri) retakePhoto();
+        else handleClose();
+      }}
     >
+      <StatusBar style="light" />
       <View style={styles.root}>
         {capturedUri ? (
           // Review step: show exact circular framing before uploading.
@@ -165,7 +221,7 @@ export function CameraCaptureModal({
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Close camera"
-                onPress={onClose}
+                onPress={handleClose}
                 style={({ pressed }) => [styles.circleButton, pressed && styles.pressed]}
               >
                 <Icon name="close" size={22} color={Palette.paper} />
@@ -201,7 +257,7 @@ export function CameraCaptureModal({
             <View style={styles.reviewActions}>
               <Pressable
                 accessibilityRole="button"
-                onPress={() => setCapturedUri(null)}
+                onPress={retakePhoto}
                 style={({ pressed }) => [styles.retakeButton, pressed && styles.pressed]}
               >
                 <ThemedText type="smallBold" style={styles.lightText}>
@@ -316,7 +372,17 @@ export function CameraCaptureModal({
           </View>
         ) : (
           // Live Nitro Vision Camera viewfinder.
-          <View style={styles.cameraStage}>
+          <View
+            style={styles.cameraStage}
+            onLayout={(event) => {
+              const { width, height } = event.nativeEvent.layout;
+              if (width > 0 && height > 0) {
+                setStageSize((current) =>
+                  current.width === width && current.height === height ? current : { width, height },
+                );
+              }
+            }}
+          >
             <Camera
               style={StyleSheet.absoluteFill}
               device={device}
@@ -324,17 +390,17 @@ export function CameraCaptureModal({
               isActive={visible && appActive && !capturedUri}
               mirrorMode="auto"
               enableNativeTapToFocusGesture
-              onError={(err) => setCameraError(err.message)}
+              onError={() => setCameraError("Camera error. Close and try again.")}
             />
 
             {/* Circular face-framing guide mask */}
             <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-              <Svg width={screenWidth} height={screenHeight}>
+              <Svg width={stageWidth} height={stageHeight}>
                 <Defs>
                   <Mask id="avatar-guide-mask">
-                    <Rect x="0" y="0" width={screenWidth} height={screenHeight} fill="white" />
+                    <Rect x="0" y="0" width={stageWidth} height={stageHeight} fill="white" />
                     <Circle
-                      cx={screenWidth / 2}
+                      cx={stageWidth / 2}
                       cy={guideCenterY}
                       r={guideRadius}
                       fill="black"
@@ -344,13 +410,13 @@ export function CameraCaptureModal({
                 <Rect
                   x="0"
                   y="0"
-                  width={screenWidth}
-                  height={screenHeight}
+                  width={stageWidth}
+                  height={stageHeight}
                   fill="rgba(16, 19, 14, 0.56)"
                   mask="url(#avatar-guide-mask)"
                 />
                 <Circle
-                  cx={screenWidth / 2}
+                  cx={stageWidth / 2}
                   cy={guideCenterY}
                   r={guideRadius}
                   stroke="rgba(251, 250, 246, 0.85)"
@@ -365,7 +431,7 @@ export function CameraCaptureModal({
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Close camera"
-                onPress={onClose}
+                onPress={handleClose}
                 style={({ pressed }) => [styles.circleButton, pressed && styles.pressed]}
               >
                 <Icon name="close" size={22} color={Palette.paper} />
@@ -387,17 +453,6 @@ export function CameraCaptureModal({
                     <ThemedText type="label" style={styles.lightLabel}>
                       {flash.toUpperCase()}
                     </ThemedText>
-                  </Pressable>
-                ) : null}
-
-                {canFlip ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Switch camera"
-                    onPress={toggleFacing}
-                    style={({ pressed }) => [styles.circleButton, pressed && styles.pressed]}
-                  >
-                    <Icon name="flipCamera" size={22} color={Palette.paper} />
                   </Pressable>
                 ) : null}
               </View>

@@ -6,7 +6,7 @@ import { Radius, Space } from "@/constants/theme";
 import { useTheme } from "@/hooks/use-theme";
 import type { DealStep } from "@/lib/deals";
 
-const MARKER = 28;
+const MARKER = 22;
 
 const STATE_LABEL: Record<DealStep["state"], string> = {
   done: "done",
@@ -42,7 +42,7 @@ export function DealTimeline({ steps }: { steps: DealStep[] }) {
                 ]}
               >
                 {done ? (
-                  <Icon name="check" size={18} color={theme.accentText} />
+                  <Icon name="check" size={14} color={theme.accentText} />
                 ) : upcoming ? null : (
                   <View style={[styles.dot, { backgroundColor: theme.progress }]} />
                 )}
@@ -55,7 +55,7 @@ export function DealTimeline({ steps }: { steps: DealStep[] }) {
               <ThemedText type="smallBold" themeColor={upcoming ? "textSecondary" : "text"}>
                 {step.title}
               </ThemedText>
-              {step.detail ? <ThemedText themeColor="textSecondary">{step.detail}</ThemedText> : null}
+              {step.detail ? <ThemedText type="small" themeColor="textSecondary">{step.detail}</ThemedText> : null}
             </View>
           </View>
         );
@@ -75,9 +75,9 @@ const styles = StyleSheet.create({
     borderWidth: 2,
     borderRadius: Radius.round,
   },
-  dot: { width: 12, height: 12, borderRadius: Radius.round },
+  dot: { width: 10, height: 10, borderRadius: Radius.round },
   line: { flex: 1, width: 2 },
   // Lines the title up with the middle of the marker.
-  text: { flex: 1, paddingTop: 4 },
-  textGap: { paddingBottom: Space.five },
+  text: { flex: 1, paddingTop: 1 },
+  textGap: { paddingBottom: Space.four },
 });

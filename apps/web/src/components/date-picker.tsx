@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Calendar } from '@/components/ui/calendar'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { cue } from '@/lib/sound'
 import { cn } from '@/lib/utils'
 
 /** Parses DD-MM-YYYY into a local Date, or undefined if it isn't a real date. */
@@ -77,6 +78,7 @@ export function DatePicker({ id, value, onChange, placeholder = 'Pick a date', d
           disabled={[...(disableFuture ? [{ after: today }] : []), ...(disablePast ? [{ before: today }] : [])]}
           onSelect={(date) => {
             // Clicking the selected day again clears it.
+            cue('select', { emphasis: 'subtle' })
             onChange(date ? toIndianDate(date) : '')
             setOpen(false)
           }}

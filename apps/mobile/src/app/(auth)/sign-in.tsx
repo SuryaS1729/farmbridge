@@ -35,6 +35,7 @@ export default function SignInScreen() {
   const scheme = useColorScheme();
   const insets = useSafeAreaInsets();
   const otpRef = useRef<OtpInputRef>(null);
+  const verifyingRef = useRef(false);
 
   const [phoneDigits, setPhoneDigits] = useState("");
   const [code, setCode] = useState("");
@@ -97,12 +98,13 @@ export default function SignInScreen() {
   }
 
   async function verifyCode(value: string) {
-    if (verifying) return;
+    if (verifyingRef.current) return;
     if (value.length !== OTP_LENGTH) {
       setError(`Enter the ${OTP_LENGTH}-digit code.`);
       return;
     }
 
+    verifyingRef.current = true;
     setError(null);
     setVerifying(true);
 
@@ -124,6 +126,7 @@ export default function SignInScreen() {
     } catch {
       setError(CONNECTION_ERROR);
     } finally {
+      verifyingRef.current = false;
       setVerifying(false);
     }
   }
@@ -259,7 +262,6 @@ export default function SignInScreen() {
                   textContentType="telephoneNumber"
                   autoComplete="tel"
                   autoFocus
-                  maxLength={PHONE_LENGTH + 1}
                   accessibilityLabel="Mobile number"
                 />
               </View>

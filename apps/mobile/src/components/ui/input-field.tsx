@@ -77,16 +77,16 @@ export function InputField({
           </ThemedText>
         ) : null}
         <TextInput
-          {...inputProps}
           value={value}
           onChangeText={onChangeText}
           placeholder={placeholder}
           placeholderTextColor={theme.textSecondary}
           keyboardType={keyboardType}
           {...enterKeyProps(returnKeyType)}
-          style={[styles.input, prefix ? styles.inputAfterPrefix : null, { color: theme.text }]}
           accessibilityLabel={unitAccessibilityLabel(label, unit)}
           accessibilityHint={hint}
+          {...inputProps}
+          style={[styles.input, prefix ? styles.inputAfterPrefix : null, { color: theme.text }, inputProps?.style]}
         />
         {unit ? (
           <View

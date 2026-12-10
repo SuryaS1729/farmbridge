@@ -628,11 +628,17 @@ export function DealsPage() {
       {/* Top toolbar: Active vs History, Board vs List toggle, and global search */}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex gap-1 border bg-background p-1" role="group" aria-label="Deal status scope">
+          <div
+            className="flex gap-1 border bg-background p-1"
+            role="group"
+            aria-label="Deal status scope"
+            data-cuelume-emphasis="subtle"
+          >
             <Button
               size="sm"
               variant={!inHistory ? 'secondary' : 'ghost'}
               aria-pressed={!inHistory}
+              data-cuelume-select=""
               onClick={() => switchMode('active')}
             >
               Active
@@ -644,6 +650,7 @@ export function DealsPage() {
               size="sm"
               variant={inHistory ? 'secondary' : 'ghost'}
               aria-pressed={inHistory}
+              data-cuelume-select=""
               onClick={() => switchMode('history')}
             >
               History
@@ -654,11 +661,17 @@ export function DealsPage() {
           </div>
 
           {!inHistory ? (
-            <div className="flex gap-1 border bg-background p-1" role="group" aria-label="Layout view">
+            <div
+              className="flex gap-1 border bg-background p-1"
+              role="group"
+              aria-label="Layout view"
+              data-cuelume-emphasis="subtle"
+            >
               <Button
                 size="sm"
                 variant={activeView === 'board' ? 'secondary' : 'ghost'}
                 aria-pressed={activeView === 'board'}
+                data-cuelume-select=""
                 onClick={() => switchView('board')}
               >
                 <KanbanIcon aria-hidden />
@@ -668,6 +681,7 @@ export function DealsPage() {
                 size="sm"
                 variant={activeView === 'list' ? 'secondary' : 'ghost'}
                 aria-pressed={activeView === 'list'}
+                data-cuelume-select=""
                 onClick={() => switchView('list')}
               >
                 <RowsIcon aria-hidden />
@@ -791,7 +805,7 @@ export function DealsPage() {
           <CardContent className="grid gap-4">
             {/* Stage filter chips for List and History */}
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap gap-1" role="group" aria-label="Filter deals by stage">
+              <div className="flex flex-wrap gap-1" role="group" aria-label="Filter deals by stage" data-cuelume-emphasis="subtle">
                 {(inHistory ? HISTORY_FILTERS : ACTIVE_LIST_FILTERS).map((chip) => {
                   const selected = queryStage === chip.stage && !search.due
                   const count = countForFilter(chip.stage)
@@ -801,6 +815,7 @@ export function DealsPage() {
                       size="sm"
                       variant={selected ? 'secondary' : 'ghost'}
                       aria-pressed={selected}
+                      data-cuelume-select=""
                       onClick={() =>
                         updateSearch({
                           stage: chip.stage === 'active' ? undefined : chip.stage,

@@ -545,7 +545,7 @@ function CollectionStep({
                   ({quantityUnit === 'quintal' ? 'quintals' : 'kg'})
                 </span>
               </Label>
-              <div className="flex gap-1" role="group" aria-label="Weight unit">
+              <div className="flex gap-1" role="group" aria-label="Weight unit" data-cuelume-emphasis="subtle">
                 {(['quintal', 'kg'] as const).map((unit) => (
                   <Button
                     key={unit}
@@ -553,6 +553,7 @@ function CollectionStep({
                     size="xs"
                     variant={quantityUnit === unit ? 'default' : 'outline'}
                     aria-pressed={quantityUnit === unit}
+                    data-cuelume-select=""
                     onClick={() => {
                       setQuantity((current) => convertWeightInput(current, quantityUnit, unit))
                       setQuantityUnit(unit)
@@ -734,7 +735,7 @@ function InspectionStep({
                 Accepted weight{' '}
                 <span className="text-muted-foreground">({unit === 'quintal' ? 'quintals' : 'kg'})</span>
               </Label>
-              <div className="flex gap-1" role="group" aria-label="Weight unit">
+              <div className="flex gap-1" role="group" aria-label="Weight unit" data-cuelume-emphasis="subtle">
                 {(['quintal', 'kg'] as const).map((item) => (
                   <Button
                     key={item}
@@ -742,6 +743,7 @@ function InspectionStep({
                     size="xs"
                     variant={unit === item ? 'default' : 'outline'}
                     aria-pressed={unit === item}
+                    data-cuelume-select=""
                     onClick={() => {
                       setQuantity((current) => convertWeightInput(current, unit, item))
                       setUnit(item)
@@ -928,7 +930,9 @@ function PaymentForm({
     try {
       const result = await mutation.mutateAsync({ amount: value, paidOn: date, method, reference, note })
       if (result.dealStatus === 'completed') {
-        toastSuccess(`${formatRupees(value)} recorded. ${farmerLabel(deal)} is fully paid.`)
+        toastSuccess(`${formatRupees(value)} recorded. ${farmerLabel(deal)} is fully paid.`, undefined, {
+          emphasis: 'strong',
+        })
         onSaved(`Paid in full (${formatRupees(value)}). This deal is now complete.`)
       } else {
         toastSuccess(
@@ -977,7 +981,7 @@ function PaymentForm({
       </div>
       <div className="grid gap-1.5">
         <Label>Sent by</Label>
-        <div className="flex gap-1" role="group" aria-label="Payment method">
+        <div className="flex gap-1" role="group" aria-label="Payment method" data-cuelume-emphasis="subtle">
           {(['bank_transfer', 'upi'] as const).map((item) => (
             <Button
               key={item}
@@ -985,6 +989,7 @@ function PaymentForm({
               size="sm"
               variant={method === item ? 'default' : 'outline'}
               aria-pressed={method === item}
+              data-cuelume-select=""
               onClick={() => setMethod(item)}
             >
               {METHOD_LABEL[item]}

@@ -1,6 +1,8 @@
-import { QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { BottomSheetProvider } from '@swmansion/react-native-bottom-sheet';
+import { useIsRestoring, useQuery } from '@tanstack/react-query';
+import { PersistQueryClientProvider } from '@tanstack/react-query-persist-client';
 import { authClient } from '@/lib/auth-client';
-import { queryClient } from '@/lib/query-client';
+import { clearPersistedQueryCache, persistOptions, queryClient } from '@/lib/query-client';
 import { useEffect } from 'react';
 import { type ErrorBoundaryProps, Stack, usePathname, useSegments } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
@@ -56,22 +58,25 @@ export default function RootLayout() {
   return (
     // KeyboardProvider tracks the keyboard for react-native-keyboard-controller's components.
     <KeyboardProvider>
-      <QueryClientProvider client={queryClient}>
-        <AppRoot />
-      </QueryClientProvider>
+      <PersistQueryClientProvider client={queryClient} persistOptions={persistOptions}>
+        <BottomSheetProvider>
+          <AppRoot />
+        </BottomSheetProvider>
+      </PersistQueryClientProvider>
     </KeyboardProvider>
   );
 }
 
 function AppRoot() {
+  const isRestoring = useIsRestoring();
   const { data: session, isPending } = authClient.useSession();
   const userId = session?.user.id;
   const isAdmin = (session?.user as { role?: string } | undefined)?.role === 'admin';
 
   // Same cache entry as Settings and Farm details. Saving the farm details form
   // writes the new profile into it, which flips this to 'done' and opens the app.
-  // The cache is cleared on sign-out, so the next farmer is always re-checked.
-  const profile = useQuery({ ...profileQuery, enabled: Boolean(userId) && !isAdmin });
+  // The cache (and persisted MMKV snapshot) is cleared on sign-out, so the next farmer is always re-checked.
+  const profile = useQuery({ ...profileQuery, enabled: !isRestoring && Boolean(userId) && !isAdmin });
 
   useEffect(() => {
     if (!session?.user.id) {
@@ -82,34 +87,36 @@ function AppRoot() {
   }, [session?.user.id]);
 
   // Phones are often shared in a family: once signed out, drop every cached
-  // quote, address and profile and reset PostHog identity so the next person
-  // never inherits the previous farmer's data or analytics session.
+  // quote, address and profile (including MMKV persistence) and reset PostHog
+  // identity so the next person never inherits the previous farmer's data.
   useEffect(() => {
-    if (!isPending && !userId) {
-      queryClient.clear();
+    if (!isRestoring && !isPending && !userId) {
+      clearPersistedQueryCache();
       posthog?.reset();
     }
-  }, [isPending, userId]);
+  }, [isRestoring, isPending, userId]);
 
   // Cached data wins over a failed background refetch, so a signal drop later
   // never kicks an onboarded farmer back to the error screen.
-  const onboardingStatus: OnboardingStatus = !session || isAdmin
-    ? 'done'
-    : profile.data
-      ? profile.data.onboarded ? 'done' : 'needed'
-      : profile.isError || profile.fetchStatus === 'paused'
-        ? 'error' // failed, or offline: shows "Check your connection"; resumes by itself on reconnect
-        : 'loading';
+  const onboardingStatus: OnboardingStatus = isRestoring
+    ? 'loading'
+    : !session || isAdmin
+      ? 'done'
+      : profile.data
+        ? profile.data.onboarded ? 'done' : 'needed'
+        : profile.isError || profile.fetchStatus === 'paused'
+          ? 'error' // failed, or offline: shows "Check your connection"; resumes by itself on reconnect
+          : 'loading';
 
   // Hide the splash only once we know which screen to show (sign-in, onboarding,
   // Home or the connection error), so the farmer never sees a spinner or a wrong
   // screen flash past on launch.
-  const ready = !isPending && onboardingStatus !== 'loading';
+  const ready = !isRestoring && !isPending && onboardingStatus !== 'loading';
   useEffect(() => {
     if (ready) void SplashScreen.hideAsync();
   }, [ready]);
 
-  if (isPending || onboardingStatus === 'loading') {
+  if (isRestoring || isPending || onboardingStatus === 'loading') {
     return (
       <ThemedView style={styles.loading}>
         <ActivityIndicator/>
@@ -125,6 +132,26 @@ function AppRoot() {
             Could not reach Farmbridge. Check your connection and try again.
           </ThemedText>
           <Button label="Try again" onPress={() => void profile.refetch()} />
+          <Button
+            label="Sign out"
+            variant="outline"
+            onPress={() => authClient.signOut()}
+          />
+        </View>
+      </ThemedView>
+    )
+  }
+
+  if (session && isAdmin) {
+    return (
+      <ThemedView style={styles.loading}>
+        <View style={styles.errorBox}>
+          <ThemedText type="subtitle" style={styles.centerText}>
+            Admin account
+          </ThemedText>
+          <ThemedText themeColor="textSecondary" style={styles.centerText}>
+            This mobile app is for farmers. Use the Farmbridge web dashboard to manage prices, quotes, and deals.
+          </ThemedText>
           <Button
             label="Sign out"
             variant="outline"

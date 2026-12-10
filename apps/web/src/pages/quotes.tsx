@@ -235,7 +235,7 @@ export function QuotesPage() {
       <Card>
         <CardContent className="grid gap-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap gap-1" role="group" aria-label="Show quotes">
+            <div className="flex flex-wrap gap-1" role="group" aria-label="Show quotes" data-cuelume-emphasis="subtle">
               {tabs.map((tab) => {
                 const count = !queue
                   ? null
@@ -248,6 +248,7 @@ export function QuotesPage() {
                     size="sm"
                     variant={status === tab.status ? 'secondary' : 'ghost'}
                     aria-pressed={status === tab.status}
+                    data-cuelume-select=""
                     onClick={() => updateSearch({ status: tab.status === 'pending' ? undefined : tab.status })}
                   >
                     {tab.label}

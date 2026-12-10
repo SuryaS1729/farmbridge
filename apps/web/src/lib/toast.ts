@@ -1,4 +1,5 @@
 import { Toast } from '@base-ui/react/toast'
+import type { Emphasis } from 'cuelume'
 
 import { cue } from '@/lib/sound'
 
@@ -10,8 +11,12 @@ type ToastAction = {
   onClick: () => void
 }
 
-export function toastSuccess(title: string, action?: ToastAction) {
-  cue('success', { emphasis: 'subtle' })
+type ToastOptions = {
+  emphasis?: Emphasis
+}
+
+export function toastSuccess(title: string, action?: ToastAction, options?: ToastOptions) {
+  cue('success', { emphasis: options?.emphasis ?? 'subtle' })
   let id = ''
   id = toastManager.add({
     title,

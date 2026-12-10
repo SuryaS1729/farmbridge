@@ -1,4 +1,5 @@
 import { router } from "expo-router";
+import { useState } from "react";
 import { Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
 import Animated, {
   interpolate,
@@ -66,11 +67,14 @@ function runAction(action: OrderAction) {
 export function OrderStatusCard({
   status,
   actionDisabled = false,
+  animate = true,
   width,
 }: {
   status: OrderStatus;
   /** Editing a quote needs today's price, so Home disables it until the price loads. */
   actionDisabled?: boolean;
+  /** False for off-screen carousel cards so they don't burn CPU running loops unseen. */
+  animate?: boolean;
   /** Fixed width when cards sit side by side; full width otherwise. */
   width?: number;
 }) {
@@ -87,7 +91,7 @@ export function OrderStatusCard({
     <Card style={[styles.card, width !== undefined && (status.dealId ? styles.fill : { width })]}>
       {paid ? (
         <View style={styles.body}>
-          <OrderStatusArt stage={status.stage} />
+          <OrderStatusArt stage={status.stage} active={animate} />
           <View style={styles.text}>
             <ThemedText type="label" style={{ color: theme.accent }}>
               FULLY PAID
@@ -118,7 +122,7 @@ export function OrderStatusCard({
       ) : (
         <>
           <View style={styles.body}>
-            <OrderStatusArt stage={status.stage} />
+            <OrderStatusArt stage={status.stage} active={animate} />
             <View style={styles.text}>
               <ThemedText type="figure">{status.headline}</ThemedText>
               {status.terms ? (
@@ -193,10 +197,16 @@ export function OrderCarousel({ orders, actionDisabled }: { orders: OrderStatus[
   const { width: screenWidth } = useWindowDimensions();
   const cardWidth = screenWidth - Space.page * 2 - PEEK;
   const interval = cardWidth + CARD_GAP;
+  const [activeIndex, setActiveIndex] = useState(0);
   const scrollX = useSharedValue(0);
   const onScroll = useAnimatedScrollHandler((event) => {
     scrollX.value = event.contentOffset.x;
   });
+
+  function updateActiveIndex(offsetX: number) {
+    const next = Math.max(0, Math.min(orders.length - 1, Math.round(offsetX / interval)));
+    setActiveIndex(next);
+  }
 
   return (
     <View style={styles.carousel}>
@@ -206,12 +216,20 @@ export function OrderCarousel({ orders, actionDisabled }: { orders: OrderStatus[
         snapToInterval={interval}
         decelerationRate="fast"
         onScroll={onScroll}
+        onMomentumScrollEnd={(e) => updateActiveIndex(e.nativeEvent.contentOffset.x)}
+        onScrollEndDrag={(e) => updateActiveIndex(e.nativeEvent.contentOffset.x)}
         scrollEventThrottle={16}
         style={styles.carouselRow}
         contentContainerStyle={styles.carouselContent}
       >
-        {orders.map((order) => (
-          <OrderStatusCard key={order.key} status={order} actionDisabled={actionDisabled} width={cardWidth} />
+        {orders.map((order, index) => (
+          <OrderStatusCard
+            key={order.key}
+            status={order}
+            actionDisabled={actionDisabled}
+            animate={index === activeIndex}
+            width={cardWidth}
+          />
         ))}
       </Animated.ScrollView>
       <View

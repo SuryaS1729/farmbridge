@@ -40,6 +40,7 @@ import {
 } from '@/lib/format'
 import type { AdminOffer } from '@/lib/offers'
 import { invalidateQueries, queryKeys } from '@/lib/queries'
+import { cue } from '@/lib/sound'
 import { toastSuccess } from '@/lib/toast'
 import { useNow } from '@/lib/use-now'
 import { DetailRow, farmerDetailQueryOptions, formatPhone, StatusBadge } from '@/pages/farmer-detail'
@@ -203,6 +204,7 @@ export function QuoteReviewPanel({ quoteId, offers, loading, onSelect }: QuoteRe
               onClick: () => void navigate({ to: '/deals', search: { deal: createdDealId } }),
             }
           : undefined,
+        { emphasis: 'strong' },
       )
     } catch (requestError) {
       setDecidedId(null)
@@ -284,7 +286,10 @@ export function QuoteReviewPanel({ quoteId, offers, loading, onSelect }: QuoteRe
                   size="icon-sm"
                   aria-label="Previous quote"
                   disabled={index === 0}
-                  onClick={() => onSelect(offers[index - 1].id)}
+                  onClick={() => {
+                    cue('navigate', { emphasis: 'subtle', direction: 'back' })
+                    onSelect(offers[index - 1].id)
+                  }}
                 >
                   <CaretLeftIcon aria-hidden />
                 </Button>
@@ -293,7 +298,10 @@ export function QuoteReviewPanel({ quoteId, offers, loading, onSelect }: QuoteRe
                   size="icon-sm"
                   aria-label="Next quote"
                   disabled={index === offers.length - 1}
-                  onClick={() => onSelect(offers[index + 1].id)}
+                  onClick={() => {
+                    cue('navigate', { emphasis: 'subtle', direction: 'forward' })
+                    onSelect(offers[index + 1].id)
+                  }}
                 >
                   <CaretRightIcon aria-hidden />
                 </Button>
@@ -497,7 +505,7 @@ export function QuoteReviewPanel({ quoteId, offers, loading, onSelect }: QuoteRe
                 </DialogHeader>
                 <div className="grid gap-2">
                   <Label htmlFor="reject-reason">Reason</Label>
-                  <div className="flex flex-wrap gap-1.5" role="group" aria-label="Common reasons">
+                  <div className="flex flex-wrap gap-1.5" role="group" aria-label="Common reasons" data-cuelume-emphasis="subtle">
                     {commonRejectReasons.map((reason) => {
                       const selected = rejectReason.includes(reason)
                       return (
@@ -508,6 +516,7 @@ export function QuoteReviewPanel({ quoteId, offers, loading, onSelect }: QuoteRe
                           variant={selected ? 'default' : 'outline'}
                           aria-pressed={selected}
                           disabled={deciding}
+                          data-cuelume-toggle=""
                           onClick={() => setRejectReason((current) => toggleReason(current, reason))}
                         >
                           {reason.replace(/\.$/, '')}

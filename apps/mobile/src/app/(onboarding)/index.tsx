@@ -98,8 +98,11 @@ export default function OnboardingScreen() {
   const addressResult = useQuery(addressesQuery);
   const savedAddresses = addressResult.data?.addresses ?? [];
   const savedAddress = savedAddresses.find((a) => a.isDefault) ?? savedAddresses[0] ?? null;
-  const { loading: addressesLoading } = loadState(addressResult);
-  const needsAddress = !savedAddress;
+  const { loading: addressesLoading, error: addressesError } = loadState(
+    addressResult,
+    "Could not check your saved addresses.",
+  );
+  const needsAddress = !savedAddress && !(addressesError && !addressResult.data);
 
   const addressMutation = useMutation({
     mutationFn: createAddress,
@@ -208,20 +211,9 @@ export default function OnboardingScreen() {
       >
         <View style={styles.content}>
           <View style={styles.brandBar}>
-            {step > 0 ? (
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => showStep((step - 1) as Step)}
-                disabled={saving}
-                hitSlop={8}
-              >
-                <ThemedText type="smallBold">← Back</ThemedText>
-              </Pressable>
-            ) : (
-              <ThemedText type="smallBold" style={styles.wordmark}>
-                FARMBRIDGE
-              </ThemedText>
-            )}
+            <ThemedText type="smallBold" style={styles.wordmark}>
+              FARMBRIDGE
+            </ThemedText>
             <ThemedText type="label" themeColor="textSecondary">
               ANDHRA PRADESH
             </ThemedText>
@@ -305,6 +297,18 @@ export default function OnboardingScreen() {
                     </ThemedText>
                     {addressesLoading ? (
                       <ActivityIndicator />
+                    ) : addressesError && !addressResult.data ? (
+                      <View style={styles.savedAddress}>
+                        <ThemedText type="small" themeColor="textSecondary">
+                          {addressesError}
+                        </ThemedText>
+                        <Button
+                          label="Try again"
+                          variant="outline"
+                          loading={addressResult.isFetching}
+                          onPress={() => void addressResult.refetch()}
+                        />
+                      </View>
                     ) : savedAddress ? (
                       <View style={[styles.savedAddress, { borderColor: theme.border }]}>
                         <ThemedText type="smallBold">{savedAddress.label}</ThemedText>
@@ -387,11 +391,15 @@ export default function OnboardingScreen() {
                 style={styles.nextAction}
                 onPress={next}
                 loading={saving}
-                disabled={step === 2 && addressesLoading}
+                disabled={step === 2 && (addressesLoading || Boolean(addressesError && !addressResult.data))}
               />
             </View>
             {step === 0 ? (
-              <Pressable onPress={() => authClient.signOut()} style={styles.signOut}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => authClient.signOut()}
+                style={styles.signOut}
+              >
                 <ThemedText type="label" themeColor="textSecondary">
                   WRONG NUMBER? SIGN OUT
                 </ThemedText>

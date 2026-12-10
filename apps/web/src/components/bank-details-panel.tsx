@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { apiRequest, getErrorMessage } from '@/lib/api'
 import { formatSubmittedAt } from '@/lib/format'
 import { queryKeys } from '@/lib/queries'
+import { cue } from '@/lib/sound'
 import { toastError, toastSuccess } from '@/lib/toast'
 import { useNow } from '@/lib/use-now'
 
@@ -99,7 +100,10 @@ export function BankDetailsPanel({
         `/api/admin/bank-details/${encodeURIComponent(bankDetailId)}/reveal`,
         { method: 'POST' },
       ),
-    onSuccess: (data) => setRevealed(data.accountNumber),
+    onSuccess: (data) => {
+      cue('toggle', { emphasis: 'subtle', direction: 'forward' })
+      setRevealed(data.accountNumber)
+    },
   })
 
   useEffect(() => {
@@ -188,7 +192,10 @@ export function BankDetailsPanel({
                 variant="ghost"
                 aria-label="Hide account number"
                 title="Hide account number"
-                onClick={() => setRevealed(null)}
+                onClick={() => {
+                  cue('toggle', { emphasis: 'subtle', direction: 'back' })
+                  setRevealed(null)
+                }}
               >
                 <EyeSlashIcon aria-hidden />
               </Button>

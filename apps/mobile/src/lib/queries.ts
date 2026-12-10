@@ -20,12 +20,12 @@ export const queryKeys = {
   priceHistory: (range: PriceHistoryRange) => ['price', 'history', range] as const,
 };
 
+/** Polling interval for live price and active quote/deal updates on focused screens. */
+export const POLL_INTERVAL_MS = 60_000;
+
 export const todayPriceQuery = queryOptions({
   queryKey: queryKeys.todayPrice,
   queryFn: getTodayPrice,
-  // Poll so a price published while the farmer is on Home or Quote shows up within a minute.
-  // TanStack pauses this when the app is in the background (focusManager) or offline (onlineManager).
-  refetchInterval: 60_000,
 });
 
 /** Past prices change only when today's is published, so a few minutes' cache is plenty. */
@@ -54,9 +54,6 @@ export const bankAccountsQuery = queryOptions({
 export const quotesQuery = queryOptions({
   queryKey: queryKeys.quotes,
   queryFn: getMyQuotes,
-  // Poll so the buying team's decisions (accepted, pickup scheduled, collected) show up within
-  // a minute on Home and My Quotes. Paused in the background and offline, like the price.
-  refetchInterval: 60_000,
 });
 
 /** Message for a failed save: says "offline" plainly instead of a raw network error. */

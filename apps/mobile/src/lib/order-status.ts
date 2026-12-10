@@ -220,10 +220,15 @@ export function dealOrderStatus(deal: FarmerDeal): OrderStatus {
   }
 }
 
+/** Sort order statuses most urgent first, so the card needing action sits on top. */
+export function compareOrderStatuses(a: OrderStatus, b: OrderStatus) {
+  return PRIORITY[a.stage] - PRIORITY[b.stage];
+}
+
 /** The open quote and every active deal, most urgent first. */
 export function findOrderStatuses(quotes: FarmerOffer[] | undefined): OrderStatus[] {
   const open = findOpenQuote(quotes);
   const statuses = findActiveDeals(quotes).filter(isDeal).map(dealOrderStatus);
   if (open) statuses.push(quoteStatus(open));
-  return statuses.sort((a, b) => PRIORITY[a.stage] - PRIORITY[b.stage]);
+  return statuses.sort(compareOrderStatuses);
 }

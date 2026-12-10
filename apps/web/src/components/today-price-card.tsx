@@ -26,6 +26,7 @@ import { apiRequest, getErrorMessage } from '@/lib/api'
 import { formatDateForIndia, formatPrice } from '@/lib/format'
 import { priceHistoryQueryOptions, type DailyPrice, type TodayPrice } from '@/lib/price'
 import { invalidateQueries, queryKeys } from '@/lib/queries'
+import { cue } from '@/lib/sound'
 import { toastSuccess } from '@/lib/toast'
 import { cn } from '@/lib/utils'
 
@@ -181,14 +182,18 @@ function PriceEditor({
     }
 
     setPriceConfirmError(null)
-    setConfirmingPrice(buildPriceConfirmation(trimmed, priceUnit, today.price))
+    const confirmation = buildPriceConfirmation(trimmed, priceUnit, today.price)
+    if (confirmation.change && Math.abs(confirmation.change.percent) >= LARGE_PRICE_CHANGE_PERCENT) {
+      cue('warning', { emphasis: 'subtle' })
+    }
+    setConfirmingPrice(confirmation)
   }
 
   async function publishPrice(confirmation: PriceConfirmation) {
     setPriceConfirmError(null)
     try {
       await publishMutation.mutateAsync({ priceUnit: confirmation.priceUnit, basePrice: confirmation.basePrice })
-      toastSuccess('Today’s Cocoa price is published.')
+      toastSuccess('Today’s Cocoa price is published.', undefined, { emphasis: 'strong' })
       setConfirmingPrice(null)
       onPublished()
     } catch (requestError) {
@@ -211,7 +216,7 @@ function PriceEditor({
             <Label htmlFor="price" className="text-base">
               {today.price ? 'New base price' : 'Base price'}
             </Label>
-            <div className="flex gap-1" role="group" aria-label="Price unit">
+            <div className="flex gap-1" role="group" aria-label="Price unit" data-cuelume-emphasis="subtle">
               {(['kg', 'quintal'] as const).map((unit) => (
                 <Button
                   key={unit}
@@ -219,6 +224,7 @@ function PriceEditor({
                   size="sm"
                   variant={priceUnit === unit ? 'default' : 'outline'}
                   aria-pressed={priceUnit === unit}
+                  data-cuelume-select=""
                   onClick={() => {
                     setPriceInput((current) => convertPriceInput(current, priceUnit, unit))
                     setPriceUnit(unit)
