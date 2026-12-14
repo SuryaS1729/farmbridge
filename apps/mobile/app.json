@@ -50,6 +50,12 @@
       "expo-font",
       "expo-image",
       "expo-localization",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Allow FarmBridge to pin your pickup location so the driver can navigate directly to your farm."
+        }
+      ],
       "expo-status-bar",
       "expo-web-browser",
       [

@@ -283,6 +283,28 @@
             ],
             "description": "The deal's pickup location."
           },
+          "pickupLatitude": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^\\d+(?:\\.\\d+)?$",
+            "example": "245.5000"
+          },
+          "pickupLongitude": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^\\d+(?:\\.\\d+)?$",
+            "example": "245.5000"
+          },
+          "pickupMapsUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "pickupScheduledOn": {
             "type": [
               "string",
@@ -290,6 +312,16 @@
             ],
             "format": "date",
             "example": "2026-12-06"
+          },
+          "dispatch": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FarmerDispatch"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "collectedOn": {
             "type": [
@@ -406,7 +438,11 @@
           "dealBeanCountPer100g",
           "dealReadyOn",
           "pickupLocation",
+          "pickupLatitude",
+          "pickupLongitude",
+          "pickupMapsUrl",
           "pickupScheduledOn",
+          "dispatch",
           "collectedOn",
           "collectedWeightKg",
           "collectedWeightQuintals",
@@ -439,6 +475,35 @@
           "completed",
           "cancelled"
         ]
+      },
+      "FarmerDispatch": {
+        "type": "object",
+        "properties": {
+          "driverName": {
+            "type": "string"
+          },
+          "driverPhoneNumber": {
+            "type": "string"
+          },
+          "vehicleNumber": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dispatchedAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-12-06T04:30:00.000Z"
+          }
+        },
+        "required": [
+          "driverName",
+          "driverPhoneNumber",
+          "vehicleNumber",
+          "dispatchedAt"
+        ],
+        "description": "The driver currently assigned by the buying team to collect this deal."
       },
       "PaymentStatus": {
         "type": "string",
@@ -573,6 +638,28 @@
               "null"
             ]
           },
+          "pickupLatitude": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^\\d+(?:\\.\\d+)?$",
+            "example": "245.5000"
+          },
+          "pickupLongitude": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^\\d+(?:\\.\\d+)?$",
+            "example": "245.5000"
+          },
+          "pickupMapsUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "bankDetailId": {
             "type": [
               "string",
@@ -621,6 +708,9 @@
           "beanCountPer100g",
           "readyOn",
           "pickupLocation",
+          "pickupLatitude",
+          "pickupLongitude",
+          "pickupMapsUrl",
           "bankDetailId",
           "status",
           "rejectionReason",
@@ -717,6 +807,28 @@
           "address": {
             "type": "string"
           },
+          "latitude": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^\\d+(?:\\.\\d+)?$",
+            "example": "245.5000"
+          },
+          "longitude": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^\\d+(?:\\.\\d+)?$",
+            "example": "245.5000"
+          },
+          "mapsUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "isDefault": {
             "type": "boolean"
           },
@@ -730,6 +842,9 @@
           "id",
           "label",
           "address",
+          "latitude",
+          "longitude",
+          "mapsUrl",
           "isDefault",
           "createdAt"
         ]
@@ -1120,6 +1235,39 @@
                     "type": "string",
                     "minLength": 5,
                     "maxLength": 500
+                  },
+                  "pickupLatitude": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "pickupLongitude": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "pickupMapsUrl": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 500
                   }
                 },
                 "required": [
@@ -1139,10 +1287,35 @@
                   "properties": {
                     "pickupLocation": {
                       "type": "string"
+                    },
+                    "pickupLatitude": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "pattern": "^\\d+(?:\\.\\d+)?$",
+                      "example": "245.5000"
+                    },
+                    "pickupLongitude": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "pattern": "^\\d+(?:\\.\\d+)?$",
+                      "example": "245.5000"
+                    },
+                    "pickupMapsUrl": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
-                    "pickupLocation"
+                    "pickupLocation",
+                    "pickupLatitude",
+                    "pickupLongitude",
+                    "pickupMapsUrl"
                   ]
                 }
               }
@@ -1363,6 +1536,39 @@
                             "type": "string",
                             "minLength": 5,
                             "maxLength": 500
+                          },
+                          "latitude": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "longitude": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "mapsUrl": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "maxLength": 500
                           }
                         },
                         "required": [
@@ -1480,6 +1686,39 @@
                           "address": {
                             "type": "string",
                             "minLength": 5,
+                            "maxLength": 500
+                          },
+                          "latitude": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "longitude": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "mapsUrl": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
                             "maxLength": 500
                           }
                         },
@@ -1720,6 +1959,39 @@
                             "type": "string",
                             "minLength": 5,
                             "maxLength": 500
+                          },
+                          "latitude": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "longitude": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "mapsUrl": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "maxLength": 500
                           }
                         },
                         "required": [
@@ -1837,6 +2109,39 @@
                           "address": {
                             "type": "string",
                             "minLength": 5,
+                            "maxLength": 500
+                          },
+                          "latitude": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "longitude": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "mapsUrl": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
                             "maxLength": 500
                           }
                         },
@@ -2487,6 +2792,39 @@
                     "minLength": 5,
                     "maxLength": 500
                   },
+                  "latitude": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "longitude": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "mapsUrl": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 500
+                  },
                   "isDefault": {
                     "type": "boolean"
                   }
@@ -2604,6 +2942,39 @@
                   "address": {
                     "type": "string",
                     "minLength": 5,
+                    "maxLength": 500
+                  },
+                  "latitude": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "longitude": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "mapsUrl": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
                     "maxLength": 500
                   }
                 },

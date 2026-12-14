@@ -14,6 +14,9 @@ export const addressColumns = {
   id: farmerAddresses.id,
   label: farmerAddresses.label,
   address: farmerAddresses.address,
+  latitude: farmerAddresses.latitude,
+  longitude: farmerAddresses.longitude,
+  mapsUrl: farmerAddresses.mapsUrl,
   isDefault: farmerAddresses.isDefault,
   createdAt: farmerAddresses.createdAt,
 };
@@ -76,6 +79,9 @@ export async function createFarmerAddress(
       farmerId,
       label: input.label,
       address: input.address,
+      latitude: input.latitude ?? null,
+      longitude: input.longitude ?? null,
+      mapsUrl: input.mapsUrl ?? null,
       isDefault: makeDefault,
     })
     .returning(addressColumns);

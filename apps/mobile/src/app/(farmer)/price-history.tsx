@@ -15,6 +15,7 @@ import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
 import { Space } from "@/constants/theme";
 import { useRefreshOnFocus } from "@/hooks/use-refresh-on-focus";
+import { Icon } from "@/components/ui/icon";
 import { useTheme } from "@/hooks/use-theme";
 import { formatDateForIndia, type PriceHistoryRange } from "@/lib/farmbridge-api";
 import { loadState, priceHistoryQuery, queryKeys } from "@/lib/queries";
@@ -146,7 +147,7 @@ export default function PriceHistoryScreen() {
             onPress={() => (router.canGoBack() ? router.back() : router.replace("/(farmer)/(tabs)"))}
             style={styles.backButton}
           >
-            <ThemedText type="smallBold">← Back</ThemedText>
+            <Icon name="arrowBack" size={22} color={theme.text} />
           </Pressable>
           <Pressable
             accessibilityRole="button"
@@ -337,10 +338,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
   },
-  backButton: {
-    paddingVertical: Space.two,
-    paddingRight: Space.four,
-  },
+  backButton: { width: 36, height: 36, alignItems: "center", justifyContent: "center", marginLeft: -Space.two },
   chartCard: {
     gap: Space.four,
     padding: Space.four,

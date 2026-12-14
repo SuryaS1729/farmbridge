@@ -431,6 +431,7 @@ function Cancelled({ c, active }: { c: Colors; active: boolean }) {
 const ART: Record<OrderStage, (props: { c: Colors; active: boolean }) => ReactNode> = {
   reviewing: Reviewing,
   needs_revision: Revise,
+  expired: Cancelled,
   accepted: Accepted,
   needs_address: Address,
   scheduled: Scheduled,

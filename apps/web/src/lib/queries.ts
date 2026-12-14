@@ -36,7 +36,10 @@ export const queryKeys = {
   dealList: (params: Record<string, string>) => ['deals', params] as const,
   dealDetail: (dealId: string) => ['deals', 'detail', dealId] as const,
   dealEvents: (dealId: string) => ['deals', dealId, 'events'] as const,
+  dispatchAll: ['dispatch'] as const,
   dispatch: (params: Record<string, string>) => ['dispatch', params] as const,
+  drivers: ['drivers'] as const,
+  driversList: (includeInactive: boolean) => ['drivers', { includeInactive }] as const,
   auditLogs: (params: Record<string, string>) => ['auditLogs', params] as const,
 }
 

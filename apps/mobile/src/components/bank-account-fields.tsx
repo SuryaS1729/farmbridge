@@ -24,10 +24,10 @@ export type BankAccountValues = {
 };
 export type BankAccountField = keyof BankAccountValues;
 
-/** A blank form. The first account gets a name, so most farmers never have to think of one. */
-export function emptyBankAccount(isFirst: boolean): BankAccountValues {
+/** A blank form. The name starts empty; the field's placeholder suggests one. */
+export function emptyBankAccount(_isFirst: boolean): BankAccountValues {
   return {
-    label: isFirst ? "My bank account" : "",
+    label: "",
     accountHolderName: "",
     accountNumber: "",
     confirmAccountNumber: "",

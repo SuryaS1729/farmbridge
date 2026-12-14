@@ -9,6 +9,7 @@ import { registerAuthDocs } from "./openapi/auth-docs";
 import { buildOpenApiDocument } from "./openapi/document";
 import adminRoutes from "./routes/admin";
 import bankDetailRoutes from "./routes/bank-details";
+import driverRoutes from "./routes/drivers";
 import farmerRoutes from "./routes/farmer";
 import mediaRoutes from "./routes/media";
 import offerRoutes from "./routes/offers";
@@ -83,6 +84,7 @@ app.onError((error, c) => {
 app.route("/", priceRoutes);
 app.route("/", offerRoutes);
 app.route("/", adminRoutes);
+app.route("/", driverRoutes);
 app.route("/", farmerRoutes);
 app.route("/", mediaRoutes);
 app.route("/", bankDetailRoutes);

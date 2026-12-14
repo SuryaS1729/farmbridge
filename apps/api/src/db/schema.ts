@@ -93,6 +93,9 @@ export const farmerAddresses = pgTable(
       .references(() => farmerProfile.id, { onDelete: "cascade" }),
     label: text("label").notNull(),
     address: text("address").notNull(),
+    latitude: numeric("latitude", { precision: 9, scale: 6 }),
+    longitude: numeric("longitude", { precision: 9, scale: 6 }),
+    mapsUrl: text("maps_url"),
     isDefault: boolean("is_default").default(false).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()
@@ -110,6 +113,22 @@ export const farmerAddresses = pgTable(
     check(
       "farmer_addresses_address_length_check",
       sql`length(trim(${table.address})) between 5 and 500`,
+    ),
+    check(
+      "farmer_addresses_coords_together_check",
+      sql`(${table.latitude} is null) = (${table.longitude} is null)`,
+    ),
+    check(
+      "farmer_addresses_latitude_range_check",
+      sql`${table.latitude} is null or (${table.latitude} >= -90 and ${table.latitude} <= 90)`,
+    ),
+    check(
+      "farmer_addresses_longitude_range_check",
+      sql`${table.longitude} is null or (${table.longitude} >= -180 and ${table.longitude} <= 180)`,
+    ),
+    check(
+      "farmer_addresses_maps_url_length_check",
+      sql`${table.mapsUrl} is null or length(trim(${table.mapsUrl})) between 10 and 500`,
     ),
     index("farmer_addresses_farmer_idx").on(table.farmerId, table.createdAt),
     uniqueIndex("farmer_addresses_one_default_idx")
@@ -340,6 +359,9 @@ export const offers = pgTable(
     // Copy of the farmer's address at submission time. Null only for quotes
     // submitted before addresses were collected with the quote.
     pickupLocation: text("pickup_location"),
+    pickupLatitude: numeric("pickup_latitude", { precision: 9, scale: 6 }),
+    pickupLongitude: numeric("pickup_longitude", { precision: 9, scale: 6 }),
+    pickupMapsUrl: text("pickup_maps_url"),
     // The account the farmer chose on the quote to be paid into.
     bankDetailId: uuid("bank_detail_id").references(() => farmerBankDetails.id),
     status: offerStatus("status").default("pending").notNull(),
@@ -367,6 +389,22 @@ export const offers = pgTable(
     check(
       "offers_expiry_after_submission_check",
       sql`${table.expiresAt} > ${table.submittedAt}`,
+    ),
+    check(
+      "offers_pickup_coords_together_check",
+      sql`(${table.pickupLatitude} is null) = (${table.pickupLongitude} is null)`,
+    ),
+    check(
+      "offers_pickup_latitude_range_check",
+      sql`${table.pickupLatitude} is null or (${table.pickupLatitude} >= -90 and ${table.pickupLatitude} <= 90)`,
+    ),
+    check(
+      "offers_pickup_longitude_range_check",
+      sql`${table.pickupLongitude} is null or (${table.pickupLongitude} >= -180 and ${table.pickupLongitude} <= 180)`,
+    ),
+    check(
+      "offers_pickup_maps_url_length_check",
+      sql`${table.pickupMapsUrl} is null or length(trim(${table.pickupMapsUrl})) between 10 and 500`,
     ),
     uniqueIndex("offers_one_active_per_farmer_idx")
       .on(table.farmerId)
@@ -438,6 +476,9 @@ export const deals = pgTable(
     beanCountPer100g: numeric("bean_count_per_100g").notNull(),
     readyOn: date("ready_on").notNull(),
     pickupLocation: text("pickup_location"),
+    pickupLatitude: numeric("pickup_latitude", { precision: 9, scale: 6 }),
+    pickupLongitude: numeric("pickup_longitude", { precision: 9, scale: 6 }),
+    pickupMapsUrl: text("pickup_maps_url"),
     // The account the admin pays into: copied from the quote at acceptance; the
     // farmer can switch it until the first payment is recorded.
     bankDetailId: uuid("bank_detail_id").references(() => farmerBankDetails.id),
@@ -489,6 +530,22 @@ export const deals = pgTable(
       "deals_inspection_notes_length_check",
       sql`${table.inspectionNotes} is null or length(${table.inspectionNotes}) <= 1000`,
     ),
+    check(
+      "deals_pickup_coords_together_check",
+      sql`(${table.pickupLatitude} is null) = (${table.pickupLongitude} is null)`,
+    ),
+    check(
+      "deals_pickup_latitude_range_check",
+      sql`${table.pickupLatitude} is null or (${table.pickupLatitude} >= -90 and ${table.pickupLatitude} <= 90)`,
+    ),
+    check(
+      "deals_pickup_longitude_range_check",
+      sql`${table.pickupLongitude} is null or (${table.pickupLongitude} >= -180 and ${table.pickupLongitude} <= 180)`,
+    ),
+    check(
+      "deals_pickup_maps_url_length_check",
+      sql`${table.pickupMapsUrl} is null or length(trim(${table.pickupMapsUrl})) between 10 and 500`,
+    ),
     index("deals_farmer_history_idx").on(table.farmerId, table.acceptedAt.desc()),
     index("deals_status_idx").on(table.status, table.acceptedAt.desc()),
   ],
@@ -538,6 +595,131 @@ export const dealPayments = pgTable(
       sql`${table.voidReason} is null or length(trim(${table.voidReason})) > 0`,
     ),
     index("deal_payments_deal_idx").on(table.dealId, table.paidOn.desc()),
+  ],
+);
+
+// Admin-managed pickup drivers (regular fleet or frequent hired drivers). No login accounts in v1.
+export const drivers = pgTable(
+  "drivers",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    name: text("name").notNull(),
+    phoneNumber: text("phone_number").notNull(),
+    vehicleNumber: text("vehicle_number"),
+    vehicleCapacityQuintals: numeric("vehicle_capacity_quintals", {
+      precision: 8,
+      scale: 2,
+    }),
+    notes: text("notes"),
+    isActive: boolean("is_active").default(true).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    check("drivers_name_length_check", sql`length(trim(${table.name})) between 2 and 80`),
+    check("drivers_phone_length_check", sql`length(trim(${table.phoneNumber})) between 10 and 20`),
+    check(
+      "drivers_vehicle_number_length_check",
+      sql`${table.vehicleNumber} is null or length(trim(${table.vehicleNumber})) between 2 and 30`,
+    ),
+    check(
+      "drivers_capacity_positive_check",
+      sql`${table.vehicleCapacityQuintals} is null or ${table.vehicleCapacityQuintals} > 0`,
+    ),
+    check(
+      "drivers_notes_length_check",
+      sql`${table.notes} is null or length(${table.notes}) <= 500`,
+    ),
+    uniqueIndex("drivers_active_phone_unique_idx")
+      .on(table.phoneNumber)
+      .where(sql`${table.isActive}`),
+    index("drivers_active_name_idx").on(table.isActive, table.name),
+  ],
+);
+
+// Tracks pickup handoffs from admin to a driver (single-deal or multi-stop batch).
+// Driver details and sent pickup fields are snapshotted so history stays intact and edits flag as stale.
+export const dealDispatches = pgTable(
+  "deal_dispatches",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    dealId: uuid("deal_id")
+      .notNull()
+      .references(() => deals.id, { onDelete: "cascade" }),
+    batchId: uuid("batch_id"),
+    stopOrder: integer("stop_order"),
+    driverId: uuid("driver_id").references(() => drivers.id, { onDelete: "set null" }),
+    driverName: text("driver_name").notNull(),
+    driverPhoneNumber: text("driver_phone_number").notNull(),
+    vehicleNumber: text("vehicle_number"),
+    status: text("status", {
+      enum: ["active", "reassigned", "cancelled", "completed"],
+    })
+      .default("active")
+      .notNull(),
+    channel: text("channel", {
+      enum: ["whatsapp_link", "manual_copy", "whatsapp_api", "arattai_api"],
+    })
+      .default("whatsapp_link")
+      .notNull(),
+    instructions: text("instructions"),
+    sentPickupDate: date("sent_pickup_date"),
+    sentPickupLocation: text("sent_pickup_location"),
+    sentMapsUrl: text("sent_maps_url"),
+    sentQuantityKg: numeric("sent_quantity_kg", { precision: 12, scale: 3 }).notNull(),
+    dispatchedBy: text("dispatched_by")
+      .notNull()
+      .references(() => user.id),
+    dispatchedAt: timestamp("dispatched_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    lastResentAt: timestamp("last_resent_at", { withTimezone: true }),
+    endedAt: timestamp("ended_at", { withTimezone: true }),
+    endedReason: text("ended_reason"),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    check(
+      "deal_dispatches_status_check",
+      sql`${table.status} IN ('active', 'reassigned', 'cancelled', 'completed')`,
+    ),
+    check(
+      "deal_dispatches_channel_check",
+      sql`${table.channel} IN ('whatsapp_link', 'manual_copy', 'whatsapp_api', 'arattai_api')`,
+    ),
+    check(
+      "deal_dispatches_driver_name_length_check",
+      sql`length(trim(${table.driverName})) between 2 and 80`,
+    ),
+    check(
+      "deal_dispatches_driver_phone_length_check",
+      sql`length(trim(${table.driverPhoneNumber})) between 10 and 20`,
+    ),
+    check(
+      "deal_dispatches_stop_order_positive_check",
+      sql`${table.stopOrder} is null or ${table.stopOrder} > 0`,
+    ),
+    check(
+      "deal_dispatches_instructions_length_check",
+      sql`${table.instructions} is null or length(${table.instructions}) <= 500`,
+    ),
+    check(
+      "deal_dispatches_ended_reason_length_check",
+      sql`${table.endedReason} is null or length(${table.endedReason}) <= 500`,
+    ),
+    uniqueIndex("deal_dispatches_one_active_per_deal_idx")
+      .on(table.dealId)
+      .where(sql`${table.status} = 'active'`),
+    index("deal_dispatches_deal_history_idx").on(table.dealId, table.dispatchedAt.desc()),
+    index("deal_dispatches_batch_idx").on(table.batchId, table.stopOrder),
   ],
 );
 

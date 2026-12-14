@@ -93,8 +93,8 @@ export default function FarmerHomeScreen() {
         ]}
       >
         <View style={styles.brandBar}>
-          <ThemedText type="smallBold" style={styles.wordmark}>
-            FARMBRIDGE
+          <ThemedText type="subtitle" style={styles.greeting} numberOfLines={1}>
+            {firstName ? `Welcome, ${firstName}` : "Welcome"}
           </ThemedText>
           <Pressable
             accessibilityRole="button"
@@ -105,12 +105,6 @@ export default function FarmerHomeScreen() {
           >
             <FarmerAvatar uri={profile.data?.avatarUrl} size={36} variant="solid" />
           </Pressable>
-        </View>
-
-        <View style={styles.intro}>
-          <ThemedText type="title">
-            {firstName ? `Welcome, ${firstName}` : "Welcome"}
-          </ThemedText>
         </View>
 
         <LivePriceCard query={priceQuery} unit={priceUnit} onUnitChange={setPriceUnit}>
@@ -180,6 +174,10 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    gap: Space.three,
+  },
+  greeting: {
+    flex: 1,
   },
   profileButton: {
     width: 36,
@@ -190,12 +188,6 @@ const styles = StyleSheet.create({
   },
   pressed: {
     opacity: 0.7,
-  },
-  wordmark: {
-    letterSpacing: 2,
-  },
-  intro: {
-    gap: Space.two,
   },
   historyLink: {
     alignSelf: "flex-start",

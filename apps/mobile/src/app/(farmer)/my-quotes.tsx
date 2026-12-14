@@ -138,6 +138,7 @@ function QuoteChronologicalRow({
   const open = isOpenQuote(quote);
   const deal = isDeal(quote) ? quote : null;
   const dealSummary = deal ? describeDeal(deal) : null;
+  const isOngoingDeal = status === "accepted" && deal?.dealStatus === "open";
   const muted = status === "expired" || status === "withdrawn";
 
   const statusColor =
@@ -146,7 +147,7 @@ function QuoteChronologicalRow({
       : status === "rejected" || status === "invalid_needs_revision"
         ? theme.danger
         : status === "pending"
-          ? theme.text
+          ? theme.warning
           : theme.textSecondary;
 
   const statusBackground =
@@ -155,7 +156,7 @@ function QuoteChronologicalRow({
       : status === "rejected" || status === "invalid_needs_revision"
         ? theme.dangerSoft
         : status === "pending"
-          ? theme.backgroundSelected
+          ? theme.warningSoft
           : theme.backgroundSubtle;
 
   const submittedTime = formatTimestampTime(quote.submittedAt);
@@ -173,7 +174,7 @@ function QuoteChronologicalRow({
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ expanded }}
-        accessibilityLabel={`${statusLabel(status)} quote, ${headline}`}
+        accessibilityLabel={`${statusLabel(status)}${isOngoingDeal ? ", ongoing" : ""} quote, ${headline}`}
         accessibilityHint={expanded ? "Hides quote details" : "Shows quote details"}
         onPress={onToggle}
         style={({ pressed }) => [styles.row, pressed && styles.pressed]}
@@ -204,6 +205,21 @@ function QuoteChronologicalRow({
                   {statusLabel(status)}
                 </ThemedText>
               </View>
+              {isOngoingDeal ? (
+                <View
+                  style={[
+                    styles.statusPill,
+                    {
+                      backgroundColor: theme.warningSoft,
+                      borderColor: "transparent",
+                    },
+                  ]}
+                >
+                  <ThemedText style={[styles.statusText, { color: theme.warning }]}>
+                    Ongoing
+                  </ThemedText>
+                </View>
+              ) : null}
               <View style={expanded ? styles.chevronExpanded : undefined}>
                 <Icon name="chevronRight" size={14} color={theme.textSecondary} />
               </View>

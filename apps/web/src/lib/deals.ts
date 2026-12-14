@@ -2,6 +2,7 @@ import { queryOptions } from '@tanstack/react-query'
 
 import type { FarmerDetails } from '@/components/farmer-cell'
 import { apiRequest } from '@/lib/api'
+import type { ActiveDispatchSummary } from '@/lib/drivers'
 import { queryKeys } from '@/lib/queries'
 
 /** The stages an admin works through before collection. The API decides which one a deal is in. */
@@ -61,6 +62,7 @@ export type PaymentSummary = {
 export type AdminDeal = FarmerDetails & {
   id: string
   offeredPricePerKg: string
+  quantityKg: string
   quantityQuintals: string
   moisturePercent: string
   beanCountPer100g: string
@@ -70,7 +72,11 @@ export type AdminDeal = FarmerDetails & {
   stage: PickupStage | 'collected' | 'closed'
   acceptedAt: string
   pickupLocation: string | null
+  pickupLatitude: string | null
+  pickupLongitude: string | null
+  pickupMapsUrl: string | null
   pickupScheduledOn: string | null
+  dispatch: ActiveDispatchSummary | null
   collectedOn: string | null
   collectedWeightKg: string | null
   collectedWeightQuintals: string | null

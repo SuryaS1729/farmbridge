@@ -235,6 +235,9 @@ export interface paths {
                 content: {
                     "application/json": {
                         pickupLocation: string;
+                        pickupLatitude?: number | string | null;
+                        pickupLongitude?: number | string | null;
+                        pickupMapsUrl?: string | null;
                     };
                 };
             };
@@ -247,6 +250,11 @@ export interface paths {
                     content: {
                         "application/json": {
                             pickupLocation: string;
+                            /** @example 245.5000 */
+                            pickupLatitude: string | null;
+                            /** @example 245.5000 */
+                            pickupLongitude: string | null;
+                            pickupMapsUrl: string | null;
                         };
                     };
                 };
@@ -445,6 +453,9 @@ export interface paths {
                         newPickupAddress?: {
                             label: string;
                             address: string;
+                            latitude?: number | string | null;
+                            longitude?: number | string | null;
+                            mapsUrl?: string | null;
                         };
                         /** Format: uuid */
                         bankDetailId?: string;
@@ -470,6 +481,9 @@ export interface paths {
                         newPickupAddress?: {
                             label: string;
                             address: string;
+                            latitude?: number | string | null;
+                            longitude?: number | string | null;
+                            mapsUrl?: string | null;
                         };
                         /** Format: uuid */
                         bankDetailId?: string;
@@ -605,6 +619,9 @@ export interface paths {
                         newPickupAddress?: {
                             label: string;
                             address: string;
+                            latitude?: number | string | null;
+                            longitude?: number | string | null;
+                            mapsUrl?: string | null;
                         };
                         /** Format: uuid */
                         bankDetailId?: string;
@@ -630,6 +647,9 @@ export interface paths {
                         newPickupAddress?: {
                             label: string;
                             address: string;
+                            latitude?: number | string | null;
+                            longitude?: number | string | null;
+                            mapsUrl?: string | null;
                         };
                         /** Format: uuid */
                         bankDetailId?: string;
@@ -1112,6 +1132,9 @@ export interface paths {
                     "application/json": {
                         label: string;
                         address: string;
+                        latitude?: number | string | null;
+                        longitude?: number | string | null;
+                        mapsUrl?: string | null;
                         isDefault?: boolean;
                     };
                 };
@@ -1283,6 +1306,9 @@ export interface paths {
                     "application/json": {
                         label: string;
                         address: string;
+                        latitude?: number | string | null;
+                        longitude?: number | string | null;
+                        mapsUrl?: string | null;
                     };
                 };
             };
@@ -2312,11 +2338,17 @@ export interface components {
             dealReadyOn: string | null;
             /** @description The deal's pickup location. */
             pickupLocation: string | null;
+            /** @example 245.5000 */
+            pickupLatitude: string | null;
+            /** @example 245.5000 */
+            pickupLongitude: string | null;
+            pickupMapsUrl: string | null;
             /**
              * Format: date
              * @example 2026-12-06
              */
             pickupScheduledOn: string | null;
+            dispatch: components["schemas"]["FarmerDispatch"] | null;
             /**
              * Format: date
              * @example 2026-12-06
@@ -2354,6 +2386,17 @@ export interface components {
         OfferStatus: "pending" | "invalid_needs_revision" | "accepted" | "rejected" | "withdrawn" | "expired";
         /** @enum {string} */
         DealStatus: "open" | "completed" | "cancelled";
+        /** @description The driver currently assigned by the buying team to collect this deal. */
+        FarmerDispatch: {
+            driverName: string;
+            driverPhoneNumber: string;
+            vehicleNumber: string | null;
+            /**
+             * Format: date-time
+             * @example 2026-12-06T04:30:00.000Z
+             */
+            dispatchedAt: string;
+        };
         /**
          * @description not_inspected until the buying team records the accepted weight; then unpaid, part_paid or paid.
          * @enum {string}
@@ -2405,6 +2448,11 @@ export interface components {
              */
             readyOn: string;
             pickupLocation: string | null;
+            /** @example 245.5000 */
+            pickupLatitude: string | null;
+            /** @example 245.5000 */
+            pickupLongitude: string | null;
+            pickupMapsUrl: string | null;
             /**
              * Format: uuid
              * @description The account the farmer chose to be paid into.
@@ -2456,6 +2504,11 @@ export interface components {
             id: string;
             label: string;
             address: string;
+            /** @example 245.5000 */
+            latitude: string | null;
+            /** @example 245.5000 */
+            longitude: string | null;
+            mapsUrl: string | null;
             isDefault: boolean;
             /**
              * Format: date-time

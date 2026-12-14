@@ -74,6 +74,14 @@ export function describeDeal(deal: FarmerDeal): DealSummary {
         highlighted: true,
       };
     case "awaiting_schedule":
+      if (deal.dispatch) {
+        return {
+          label: "DRIVER ASSIGNED",
+          headline: `${deal.dispatch.driverName} is assigned for pickup`,
+          message: "You can call the driver below if needed.",
+          highlighted: true,
+        };
+      }
       return {
         label: "ACCEPTED",
         headline: "Waiting for a pickup date",
@@ -83,19 +91,35 @@ export function describeDeal(deal: FarmerDeal): DealSummary {
     case "pickup_scheduled": {
       const date = deal.pickupScheduledOn!;
       const today = todayInIndia();
+      const driver = deal.dispatch;
       // ISO dates compare correctly as strings.
       if (date < today) {
         return {
           label: "PICKUP DUE",
-          headline: `Pickup was due on ${formatDateForIndia(date)}`,
-          message: "The collection has not been recorded yet. If the driver has not come, keep your cocoa ready.",
+          headline: driver
+            ? `Pickup with ${driver.driverName} was due on ${formatDateForIndia(date)}`
+            : `Pickup was due on ${formatDateForIndia(date)}`,
+          message: driver
+            ? "The collection has not been recorded yet. You can call the driver below for an update."
+            : "The collection has not been recorded yet. If the driver has not come, keep your cocoa ready.",
+          highlighted: true,
+        };
+      }
+      if (driver) {
+        return {
+          label: "DRIVER ASSIGNED",
+          headline:
+            date === today
+              ? `${driver.driverName} is coming today`
+              : `Pickup on ${formatDateForIndia(date)}`,
+          message: "You can call the driver below if needed.",
           highlighted: true,
         };
       }
       return {
         label: "PICKUP SCHEDULED",
-        headline: date === today ? "Driver comes today" : `Driver comes on ${formatDateForIndia(date)}`,
-        message: "Keep your cocoa ready at your pickup address.",
+        headline: date === today ? "Driver comes today" : `Pickup on ${formatDateForIndia(date)}`,
+        message: "",
         highlighted: true,
       };
     }
@@ -169,13 +193,27 @@ export function dealSteps(deal: FarmerDeal): DealStep[] {
 
   // The team can record a collection without ever scheduling it; skip the step then.
   if (!collected || deal.pickupScheduledOn) {
+    const driver = !collected ? deal.dispatch : null;
+    const detailParts: string[] = [];
+    if (driver) {
+      detailParts.push(driver.driverName);
+      if (driver.vehicleNumber) detailParts.push(driver.vehicleNumber);
+    }
+    if (deal.pickupScheduledOn) {
+      detailParts.push(formatDateForIndia(deal.pickupScheduledOn));
+    }
     steps.push({
-      title: deal.pickupScheduledOn ? "Pickup scheduled" : "Pickup date",
-      detail: deal.pickupScheduledOn
-        ? formatDateForIndia(deal.pickupScheduledOn)
-        : deal.pickupLocation
-          ? "Not set yet"
-          : "Needs your address first",
+      title: driver
+        ? "Driver assigned"
+        : deal.pickupScheduledOn
+          ? "Pickup scheduled"
+          : "Pickup date",
+      detail:
+        detailParts.length > 0
+          ? detailParts.join(" · ")
+          : deal.pickupLocation
+            ? "Not set yet"
+            : "Needs your address first",
       state: collected ? "done" : "current",
     });
   }

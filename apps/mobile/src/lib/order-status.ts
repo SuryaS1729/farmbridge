@@ -15,6 +15,7 @@ import {
 export type OrderStage =
   | "reviewing"
   | "needs_revision"
+  | "expired"
   | "accepted"
   | "needs_address"
   | "scheduled"
@@ -32,6 +33,7 @@ export const ORDER_STEPS = ["Review", "Accepted", "Date set", "Pickup", "Paid"] 
 const STEP: Record<OrderStage, number> = {
   reviewing: 1,
   needs_revision: 1,
+  expired: 0,
   accepted: 2,
   needs_address: 2,
   scheduled: 3,
@@ -57,13 +59,15 @@ const PRIORITY: Record<OrderStage, number> = {
   scheduled: 6,
   accepted: 7,
   reviewing: 8,
-  collected: 9,
-  paid: 10,
-  cancelled: 11,
+  expired: 9,
+  collected: 10,
+  paid: 11,
+  cancelled: 12,
 };
 
 export type OrderAction =
   | { kind: "edit_quote"; label: string; offerId: string; primary: boolean }
+  | { kind: "new_quote"; label: string; primary: boolean }
   | { kind: "open_deal"; label: string; dealId: string; primary: boolean };
 
 export type OrderStatus = {
@@ -105,13 +109,54 @@ function quoteStatus(quote: FarmerOffer): OrderStatus {
     total: null,
     message: revise
       ? "Today's price went above your offer. Revise it so the buying team can accept. It expires at the end of today."
-      : "The buying team is looking at it now. You can change it until they decide. It expires at the end of today.",
+      : "",
     dealId: null,
     action: {
       kind: "edit_quote",
       label: revise ? "Revise my price  →" : "Change my quote",
       offerId: quote.id,
       primary: revise,
+    },
+  };
+}
+
+/** How long a recently expired quote stays on Home so the farmer sees it the next day. */
+const EXPIRED_QUOTE_HOME_DAYS = 3;
+
+function isExpiredQuote(quote: FarmerOffer) {
+  return (
+    quote.status === "expired" ||
+    ((quote.status === "pending" || quote.status === "invalid_needs_revision") &&
+      new Date(quote.expiresAt).getTime() <= Date.now())
+  );
+}
+
+function findRecentExpiredQuote(quotes: FarmerOffer[] | undefined): FarmerOffer | null {
+  if (!quotes || quotes.length === 0) return null;
+  const latest = [...quotes].sort(
+    (a, b) => new Date(b.submittedAt).getTime() - new Date(a.submittedAt).getTime(),
+  )[0];
+  if (!latest || !isExpiredQuote(latest)) return null;
+  const daysAgo = daysBetween(todayInIndia(new Date(latest.submittedAt)), todayInIndia());
+  if (!Number.isFinite(daysAgo) || daysAgo < 0 || daysAgo > EXPIRED_QUOTE_HOME_DAYS) return null;
+  return latest;
+}
+
+function expiredQuoteStatus(quote: FarmerOffer): OrderStatus {
+  return {
+    key: `quote-${quote.id}`,
+    stage: "expired",
+    step: STEP.expired,
+    eyebrow: "YOUR QUOTE",
+    headline: "Quote expired",
+    terms: terms(quote.quantityQuintals, quote.quantityKg, quote.offeredPricePerKg),
+    total: null,
+    message: "Raise a new quote with today's price.",
+    dealId: null,
+    action: {
+      kind: "new_quote",
+      label: "Raise a new quote  →",
+      primary: true,
     },
   };
 }
@@ -153,7 +198,7 @@ export function dealOrderStatus(deal: FarmerDeal): OrderStatus {
       const date = deal.pickupScheduledOn!;
       const days = daysBetween(todayInIndia(), date);
       if (days === 0) {
-        return make("pickup_today", "Pickup is today", "The driver comes today. Keep your cocoa packed and ready.");
+        return make("pickup_today", "Pickup is today", "");
       }
       if (days < 0) {
         return make(
@@ -225,10 +270,15 @@ export function compareOrderStatuses(a: OrderStatus, b: OrderStatus) {
   return PRIORITY[a.stage] - PRIORITY[b.stage];
 }
 
-/** The open quote and every active deal, most urgent first. */
+/** The open quote (or a recently expired one) and every active deal, most urgent first. */
 export function findOrderStatuses(quotes: FarmerOffer[] | undefined): OrderStatus[] {
   const open = findOpenQuote(quotes);
   const statuses = findActiveDeals(quotes).filter(isDeal).map(dealOrderStatus);
-  if (open) statuses.push(quoteStatus(open));
+  if (open) {
+    statuses.push(quoteStatus(open));
+  } else {
+    const expired = findRecentExpiredQuote(quotes);
+    if (expired) statuses.push(expiredQuoteStatus(expired));
+  }
   return statuses.sort(compareOrderStatuses);
 }

@@ -3,8 +3,10 @@ import {
   BankIcon,
   DownloadSimpleIcon,
   KanbanIcon,
+  PaperPlaneTiltIcon,
   PhoneIcon,
   RowsIcon,
+  TruckIcon,
 } from '@phosphor-icons/react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useNavigate, useSearch } from '@tanstack/react-router'
@@ -15,6 +17,7 @@ import { FarmerAvatar } from '@/components/farmer-avatar'
 import { FarmerCell, farmerLabel } from '@/components/farmer-cell'
 import { RefreshStatus } from '@/components/refresh-status'
 import { SearchBox } from '@/components/search-box'
+import { SendToDriverDialog } from '@/components/send-to-driver-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -39,7 +42,26 @@ import {
   type DealsViewMode,
 } from '@/lib/deals'
 import { downloadCsv, formatDateForIndia, formatRupees, formatSubmittedAt } from '@/lib/format'
+import type { DispatchStopPreview } from '@/lib/drivers'
 import { toastSuccess } from '@/lib/toast'
+
+function dealToStop(deal: AdminDeal): DispatchStopPreview {
+  return {
+    dealId: deal.id,
+    farmerName: deal.farmerName,
+    farmerPhoneNumber: deal.farmerPhoneNumber,
+    farmerVillage: deal.farmerVillage,
+    farmerMandal: deal.farmerMandal,
+    pickupScheduledOn: deal.pickupScheduledOn,
+    pickupLocation: deal.pickupLocation,
+    pickupLatitude: deal.pickupLatitude,
+    pickupLongitude: deal.pickupLongitude,
+    pickupMapsUrl: deal.pickupMapsUrl,
+    quantityKg: deal.quantityKg,
+    quantityQuintals: deal.quantityQuintals,
+    dispatch: deal.dispatch,
+  }
+}
 
 const VIEW_STORAGE_KEY = 'farmbridge.deals.view'
 
@@ -186,10 +208,12 @@ function DealBoardCard({
   deal,
   today,
   onOpen,
+  onDispatch,
 }: {
   deal: AdminDeal
   today: string
   onOpen: (dealId: string) => void
+  onDispatch: (deal: AdminDeal, mode: 'dispatch' | 'resend') => void
 }) {
   const stage = workStage(deal)
   const place = [deal.farmerVillage, deal.farmerMandal].filter(Boolean).join(', ')
@@ -258,12 +282,26 @@ function DealBoardCard({
             </p>
           </div>
         ) : stage === 'awaiting_collection' ? (
-          <div className="grid min-w-0 gap-0.5">
+          <div className="grid min-w-0 gap-1">
             <p className="font-medium text-foreground">
               Pickup {deal.pickupScheduledOn ? formatDateForIndia(deal.pickupScheduledOn) : '—'}
             </p>
             {deal.pickupLocation ? (
               <p className="truncate text-muted-foreground">{deal.pickupLocation}</p>
+            ) : null}
+            {deal.dispatch ? (
+              <p
+                className={`inline-flex items-center gap-1 truncate font-medium ${
+                  deal.dispatch.isStale ? 'text-destructive' : 'text-primary'
+                }`}
+              >
+                <TruckIcon className="size-3.5 shrink-0" aria-hidden />
+                <span className="truncate">
+                  {deal.dispatch.isStale
+                    ? `Update needed · ${deal.dispatch.driverName}`
+                    : `Sent to ${deal.dispatch.driverName}`}
+                </span>
+              </p>
             ) : null}
           </div>
         ) : stage === 'to_inspect' ? (
@@ -300,19 +338,40 @@ function DealBoardCard({
             <PhoneIcon aria-hidden />
             Call farmer
           </a>
+        ) : stage === 'awaiting_collection' && !deal.dispatch ? (
+          <Button
+            type="button"
+            size="xs"
+            variant={isToday || isOverdue ? 'default' : 'outline'}
+            onClick={() => onDispatch(deal, 'dispatch')}
+          >
+            <PaperPlaneTiltIcon aria-hidden />
+            Send to driver
+          </Button>
+        ) : stage === 'awaiting_collection' && deal.dispatch?.isStale ? (
+          <Button
+            type="button"
+            size="xs"
+            variant="destructive"
+            onClick={() => onDispatch(deal, 'resend')}
+          >
+            <PaperPlaneTiltIcon aria-hidden />
+            Update driver
+          </Button>
         ) : (
           <span className="inline-flex items-center gap-1 text-xs font-medium text-primary group-hover:underline">
             {nextActionLabel(deal)}
             <ArrowRightIcon className="size-3.5" aria-hidden />
           </span>
         )}
-        {stage === 'needs_location' ? (
+        {stage === 'needs_location' ||
+        (stage === 'awaiting_collection' && (!deal.dispatch || deal.dispatch.isStale)) ? (
           <button
             type="button"
             className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
             onClick={() => onOpen(deal.id)}
           >
-            Open
+            {stage === 'needs_location' ? 'Open' : 'Collect'}
           </button>
         ) : null}
       </div>
@@ -360,6 +419,18 @@ function KeyInfoCell({ deal, today }: { deal: AdminDeal; today: string }) {
         {deal.pickupLocation ? (
           <span className="truncate text-muted-foreground">{deal.pickupLocation}</span>
         ) : null}
+        {deal.dispatch ? (
+          <span
+            className={`inline-flex items-center gap-1 font-medium ${
+              deal.dispatch.isStale ? 'text-destructive' : 'text-primary'
+            }`}
+          >
+            <TruckIcon className="size-3 shrink-0" aria-hidden />
+            {deal.dispatch.isStale
+              ? `Update needed · ${deal.dispatch.driverName}`
+              : `Sent to ${deal.dispatch.driverName}`}
+          </span>
+        ) : null}
       </div>
     )
   }
@@ -406,7 +477,15 @@ function KeyInfoCell({ deal, today }: { deal: AdminDeal; today: string }) {
   )
 }
 
-function RowAction({ deal, onOpen }: { deal: AdminDeal; onOpen: (dealId: string) => void }) {
+function RowAction({
+  deal,
+  onOpen,
+  onDispatch,
+}: {
+  deal: AdminDeal
+  onOpen: (dealId: string) => void
+  onDispatch: (deal: AdminDeal, mode: 'dispatch' | 'resend') => void
+}) {
   const stage = workStage(deal)
   if (stage === 'needs_location') {
     return (
@@ -422,6 +501,26 @@ function RowAction({ deal, onOpen }: { deal: AdminDeal; onOpen: (dealId: string)
         ) : null}
         <Button size="sm" variant="ghost" onClick={() => onOpen(deal.id)}>
           Open
+        </Button>
+      </div>
+    )
+  }
+  if (stage === 'awaiting_collection') {
+    return (
+      <div className="flex items-center justify-end gap-1.5">
+        {!deal.dispatch ? (
+          <Button size="sm" variant="outline" onClick={() => onDispatch(deal, 'dispatch')}>
+            <PaperPlaneTiltIcon aria-hidden />
+            Send to driver
+          </Button>
+        ) : deal.dispatch.isStale ? (
+          <Button size="sm" variant="destructive" onClick={() => onDispatch(deal, 'resend')}>
+            <PaperPlaneTiltIcon aria-hidden />
+            Update driver
+          </Button>
+        ) : null}
+        <Button size="sm" onClick={() => onOpen(deal.id)}>
+          {nextActionLabel(deal)}
         </Button>
       </div>
     )
@@ -445,6 +544,10 @@ export function DealsPage() {
   const search = useSearch({ from: '/deals' })
   const navigate = useNavigate({ from: '/deals' })
   const [preferredView, setPreferredView] = useState<DealsViewMode>(readPreferredView)
+  const [quickDispatch, setQuickDispatch] = useState<{
+    deal: AdminDeal
+    mode: 'dispatch' | 'resend'
+  } | null>(null)
 
   const inHistory = isHistoryStage(search.stage)
   const hasNarrowActiveFilter =
@@ -779,6 +882,7 @@ export function DealsPage() {
                               deal={deal}
                               today={list.businessDate}
                               onOpen={(dealId) => updateSearch({ deal: dealId })}
+                              onDispatch={(target, mode) => setQuickDispatch({ deal: target, mode })}
                             />
                           ))}
                         </div>
@@ -924,7 +1028,11 @@ export function DealsPage() {
                           <KeyInfoCell deal={deal} today={list.businessDate} />
                         </TableCell>
                         <TableCell className="text-right">
-                          <RowAction deal={deal} onOpen={(dealId) => updateSearch({ deal: dealId })} />
+                          <RowAction
+                            deal={deal}
+                            onOpen={(dealId) => updateSearch({ deal: dealId })}
+                            onDispatch={(target, mode) => setQuickDispatch({ deal: target, mode })}
+                          />
                         </TableCell>
                       </TableRow>
                     ))}
@@ -968,6 +1076,16 @@ export function DealsPage() {
         deals={orderedDeals}
         businessDate={list?.businessDate}
         onSelect={(deal) => updateSearch({ deal })}
+      />
+
+      <SendToDriverDialog
+        open={quickDispatch !== null}
+        onOpenChange={(open) => {
+          if (!open) setQuickDispatch(null)
+        }}
+        stops={quickDispatch ? [dealToStop(quickDispatch.deal)] : []}
+        businessDate={list?.businessDate}
+        mode={quickDispatch?.mode ?? 'dispatch'}
       />
     </section>
   )

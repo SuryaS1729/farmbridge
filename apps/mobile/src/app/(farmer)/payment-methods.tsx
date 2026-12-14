@@ -186,7 +186,7 @@ export default function PaymentMethodsScreen() {
             onPress={() => (router.canGoBack() ? router.back() : router.replace("/profile"))}
             style={styles.backButton}
           >
-            <ThemedText type="smallBold">← Profile</ThemedText>
+            <Icon name="arrowBack" size={22} color={theme.text} />
           </Pressable>
           <ThemedText type="label" themeColor="textSecondary">
             {accounts.length} / {MAX_BANK_ACCOUNTS}
@@ -399,7 +399,7 @@ const styles = StyleSheet.create({
   screen: { flex: 1 },
   content: { flexGrow: 1, gap: Space.six, paddingHorizontal: Space.page },
   topline: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  backButton: { paddingVertical: Space.two, paddingRight: Space.four },
+  backButton: { width: 36, height: 36, alignItems: "center", justifyContent: "center", marginLeft: -Space.two },
   intro: { gap: Space.two },
   section: { gap: Space.three },
   list: { padding: 0 },

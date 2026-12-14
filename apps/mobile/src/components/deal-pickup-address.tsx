@@ -11,7 +11,7 @@ import {
   type AddressFieldErrors,
 } from "@/components/address-fields";
 import { AddressPicker, NEW_ADDRESS } from "@/components/address-picker";
-import { FieldError } from "@/components/form-errors";
+import { FieldError, hasErrors } from "@/components/form-errors";
 import { AppBottomSheet } from "@/components/ui/bottom-sheet";
 import { Button } from "@/components/ui/button";
 import { FORM_KEYBOARD_BOTTOM_OFFSET } from "@/components/ui/form-keyboard-toolbar";
@@ -19,7 +19,13 @@ import { ThemedText } from "@/components/themed-text";
 import { Space } from "@/constants/theme";
 import { useTheme } from "@/hooks/use-theme";
 import type { FarmerDeal } from "@/lib/deals";
-import { createAddress, formatDateForIndia, savePickupLocation, type AddressInput } from "@/lib/farmbridge-api";
+import {
+  createAddress,
+  formatDateInWords,
+  savePickupLocation,
+  type AddressInput,
+  type SavePickupLocationInput,
+} from "@/lib/farmbridge-api";
 import { posthog, posthogLogger } from "@/lib/posthog";
 import { actionErrorMessage, addressesQuery, loadState, queryKeys, quotesQuery } from "@/lib/queries";
 
@@ -43,13 +49,21 @@ export function DealPickupAddress({ deal }: { deal: FarmerDeal }) {
   const editable = deal.dealStatus === "open" && !deal.collectedOn;
 
   const pickupMutation = useMutation({
-    mutationFn: (pickupLocation: string) => savePickupLocation(deal.dealId, pickupLocation),
+    mutationFn: (input: SavePickupLocationInput) => savePickupLocation(deal.dealId, input),
     onSuccess: (result) => {
       queryClient.setQueryData(quotesQuery.queryKey, (current) =>
         current && {
           ...current,
           offers: current.offers.map((quote) =>
-            quote.dealId === deal.dealId ? { ...quote, pickupLocation: result.pickupLocation } : quote,
+            quote.dealId === deal.dealId
+              ? {
+                  ...quote,
+                  pickupLocation: result.pickupLocation,
+                  pickupLatitude: result.pickupLatitude,
+                  pickupLongitude: result.pickupLongitude,
+                  pickupMapsUrl: result.pickupMapsUrl,
+                }
+              : quote,
           ),
         },
       );
@@ -98,7 +112,7 @@ export function DealPickupAddress({ deal }: { deal: FarmerDeal }) {
     if (usingNewAddress) {
       const errors = validateAddress(newAddress);
       setNewAddressErrors(errors);
-      if (errors.label || errors.address) return;
+      if (hasErrors(errors)) return;
     } else if (!chosen) {
       setError("Choose where the driver should collect your cocoa.");
       return;
@@ -106,16 +120,26 @@ export function DealPickupAddress({ deal }: { deal: FarmerDeal }) {
 
     let createdAddress = false;
     try {
-      let pickupLocation: string;
+      let pickupPayload: SavePickupLocationInput;
       if (usingNewAddress) {
         const { address } = await addressMutation.mutateAsync(trimAddress(newAddress));
         createdAddress = true;
         setChosenAddressId(address.id);
-        pickupLocation = address.address;
+        pickupPayload = {
+          pickupLocation: address.address,
+          pickupLatitude: address.latitude,
+          pickupLongitude: address.longitude,
+          pickupMapsUrl: address.mapsUrl,
+        };
       } else {
-        pickupLocation = chosen!.address;
+        pickupPayload = {
+          pickupLocation: chosen!.address,
+          pickupLatitude: chosen!.latitude,
+          pickupLongitude: chosen!.longitude,
+          pickupMapsUrl: chosen!.mapsUrl,
+        };
       }
-      await pickupMutation.mutateAsync(pickupLocation);
+      await pickupMutation.mutateAsync(pickupPayload);
       setChanging(false);
       setSaved(true);
       const details = { is_update: isUpdate, pickup_address: usingNewAddress ? "new" : "saved" };
@@ -136,7 +160,9 @@ export function DealPickupAddress({ deal }: { deal: FarmerDeal }) {
   return (
     <View style={styles.wrap}>
       <View style={styles.header}>
-        <ThemedText type="label" themeColor="textSecondary">PICKUP</ThemedText>
+        <ThemedText type="label" themeColor="textSecondary">
+          {deal.pickupScheduledOn && !deal.collectedOn ? "PICKUP ON" : "PICKUP"}
+        </ThemedText>
         {editable && deal.pickupLocation ? (
           <Pressable
             accessibilityRole="button"
@@ -153,7 +179,7 @@ export function DealPickupAddress({ deal }: { deal: FarmerDeal }) {
 
       {deal.pickupScheduledOn && !deal.collectedOn ? (
         <ThemedText type="smallBold">
-          Scheduled for {formatDateForIndia(deal.pickupScheduledOn)}
+          {formatDateInWords(deal.pickupScheduledOn)}
         </ThemedText>
       ) : null}
 
@@ -182,7 +208,11 @@ export function DealPickupAddress({ deal }: { deal: FarmerDeal }) {
           onClose={() => setChanging(false)}
           dismissible={!saving}
           title={deal.pickupLocation ? "Change pickup address" : "Add pickup address"}
-          subtitle="The driver collects your cocoa from this address."
+          subtitle={
+            deal.dispatch
+              ? `Driver ${deal.dispatch.driverName} is already assigned. Saving a new address will notify the buying team to update them.`
+              : "The driver collects your cocoa from this address."
+          }
           detents={PICKUP_SHEET_DETENTS}
           openIndex={sheetIndex}
           onOpenIndexChange={setSheetIndex}

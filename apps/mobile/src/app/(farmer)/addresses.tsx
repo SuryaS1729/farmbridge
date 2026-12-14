@@ -153,7 +153,7 @@ export default function AddressesScreen() {
             onPress={() => (router.canGoBack() ? router.back() : router.replace("/profile"))}
             style={styles.backButton}
           >
-            <ThemedText type="smallBold">← Profile</ThemedText>
+            <Icon name="arrowBack" size={22} color={theme.text} />
           </Pressable>
           <ThemedText type="label" themeColor="textSecondary">
             {addresses.length} / {MAX_ADDRESSES}
@@ -214,6 +214,23 @@ export default function AddressesScreen() {
                               </ThemedText>
                             </View>
                           ) : null}
+                          {address.latitude && address.longitude ? (
+                            <View
+                              style={[styles.badge, { backgroundColor: theme.backgroundSubtle }]}
+                            >
+                              <ThemedText type="label" themeColor="textSecondary">
+                                GPS PIN
+                              </ThemedText>
+                            </View>
+                          ) : address.mapsUrl ? (
+                            <View
+                              style={[styles.badge, { backgroundColor: theme.backgroundSubtle }]}
+                            >
+                              <ThemedText type="label" themeColor="textSecondary">
+                                MAPS LINK
+                              </ThemedText>
+                            </View>
+                          ) : null}
                         </View>
                         <ThemedText type="small" themeColor="textSecondary">
                           {address.address}
@@ -225,7 +242,13 @@ export default function AddressesScreen() {
                             onPress={() =>
                               openSheet({
                                 id: address.id,
-                                value: { label: address.label, address: address.address },
+                                value: {
+                                  label: address.label,
+                                  address: address.address,
+                                  latitude: address.latitude,
+                                  longitude: address.longitude,
+                                  mapsUrl: address.mapsUrl,
+                                },
                               })
                             }
                           />
@@ -380,7 +403,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
   },
-  backButton: { paddingVertical: Space.two, paddingRight: Space.four },
+  backButton: { width: 36, height: 36, alignItems: "center", justifyContent: "center", marginLeft: -Space.two },
   intro: { gap: Space.two },
   section: { gap: Space.three },
   list: { padding: 0 },

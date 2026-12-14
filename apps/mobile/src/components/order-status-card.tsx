@@ -56,6 +56,7 @@ function OrderProgress({ step }: { step: number }) {
 
 function runAction(action: OrderAction) {
   if (action.kind === "edit_quote") router.push(`../quote?offerId=${action.offerId}`);
+  else if (action.kind === "new_quote") router.push("../quote");
   else router.push({ pathname: "/deal/[dealId]", params: { dealId: action.dealId } });
 }
 
@@ -80,12 +81,15 @@ export function OrderStatusCard({
 }) {
   const theme = useTheme();
   const cancelled = status.stage === "cancelled";
+  const expired = status.stage === "expired";
   const paid = status.stage === "paid";
   const stepLabel = cancelled
     ? "CANCELLED"
-    : status.step > ORDER_STEPS.length
-      ? "DONE"
-      : `STEP ${status.step} OF ${ORDER_STEPS.length}`;
+    : expired
+      ? "EXPIRED"
+      : status.step > ORDER_STEPS.length
+        ? "DONE"
+        : `STEP ${status.step} OF ${ORDER_STEPS.length}`;
 
   const card = (
     <Card style={[styles.card, width !== undefined && (status.dealId ? styles.fill : { width })]}>
@@ -139,16 +143,16 @@ export function OrderStatusCard({
             {status.dealId ? <Icon name="chevronRight" color={theme.textSecondary} /> : null}
           </View>
 
-          {cancelled ? null : <OrderProgress step={status.step} />}
+          {status.step > 0 ? <OrderProgress step={status.step} /> : null}
 
-          <ThemedText themeColor="textSecondary">{status.message}</ThemedText>
+          {status.message ? <ThemedText themeColor="textSecondary">{status.message}</ThemedText> : null}
 
           {status.action ? (
             <Button
               label={status.action.label}
               variant={status.action.primary ? undefined : "outline"}
               onPress={() => runAction(status.action!)}
-              disabled={status.action.kind === "edit_quote" && actionDisabled}
+              disabled={(status.action.kind === "edit_quote" || status.action.kind === "new_quote") && actionDisabled}
             />
           ) : null}
         </>

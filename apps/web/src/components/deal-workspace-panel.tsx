@@ -1,4 +1,5 @@
 import {
+  ArrowSquareOutIcon,
   BankIcon,
   CalendarBlankIcon,
   CaretDownIcon,
@@ -8,6 +9,7 @@ import {
   CheckIcon,
   ClockCountdownIcon,
   MapPinIcon,
+  PaperPlaneTiltIcon,
   PhoneIcon,
   ScalesIcon,
   TruckIcon,
@@ -22,6 +24,7 @@ import { BankDetailsPanel } from '@/components/bank-details-panel'
 import { DatePicker } from '@/components/date-picker'
 import { FarmerAvatar } from '@/components/farmer-avatar'
 import { farmerLabel } from '@/components/farmer-cell'
+import { SendToDriverDialog } from '@/components/send-to-driver-dialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
@@ -48,6 +51,11 @@ import {
   type PaymentMethod,
   type PaymentSummary,
 } from '@/lib/deals'
+import {
+  resolvePreviewMapsLink,
+  staleReasonSummary,
+  type DispatchStopPreview,
+} from '@/lib/drivers'
 import {
   convertWeightInput,
   formatDateForIndia,
@@ -188,12 +196,54 @@ function FarmerReadyBox({ readyOn, businessDate }: { readyOn: string; businessDa
   )
 }
 
-function PickupLocationBox({ location }: { location: string }) {
+function dealToStopPreview(deal: AdminDeal): DispatchStopPreview {
+  return {
+    dealId: deal.id,
+    farmerName: deal.farmerName,
+    farmerPhoneNumber: deal.farmerPhoneNumber,
+    farmerVillage: deal.farmerVillage,
+    farmerMandal: deal.farmerMandal,
+    pickupScheduledOn: deal.pickupScheduledOn,
+    pickupLocation: deal.pickupLocation,
+    pickupLatitude: deal.pickupLatitude,
+    pickupLongitude: deal.pickupLongitude,
+    pickupMapsUrl: deal.pickupMapsUrl,
+    quantityKg: deal.quantityKg,
+    quantityQuintals: deal.quantityQuintals,
+    dispatch: deal.dispatch,
+  }
+}
+
+function PickupLocationBox({
+  location,
+  deal,
+}: {
+  location: string
+  deal?: Pick<
+    AdminDeal,
+    'pickupLatitude' | 'pickupLongitude' | 'pickupMapsUrl' | 'pickupLocation' | 'farmerVillage' | 'farmerMandal'
+  >
+}) {
+  const maps = deal ? resolvePreviewMapsLink(deal) : null
   return (
     <div className="grid gap-1 border bg-muted/35 px-3.5 py-2.5 text-sm">
-      <span className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
-        Pickup location
-      </span>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
+          Pickup location
+        </span>
+        {maps ? (
+          <a
+            href={maps.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 text-xs font-medium text-primary underline-offset-4 hover:underline"
+          >
+            <MapPinIcon className="size-3.5" aria-hidden />
+            {maps.exact ? 'Open exact pin' : 'Open in Maps'}
+            <ArrowSquareOutIcon className="size-3" aria-hidden />
+          </a>
+        ) : null}
+      </div>
       <p className="whitespace-pre-wrap">{location}</p>
     </div>
   )
@@ -278,7 +328,7 @@ function LocationStep({ deal, businessDate }: { deal: AdminDeal; businessDate: s
       <FarmerReadyBox readyOn={deal.readyOn} businessDate={businessDate} />
 
       {hasLocation && deal.pickupLocation ? (
-        <PickupLocationBox location={deal.pickupLocation} />
+        <PickupLocationBox location={deal.pickupLocation} deal={deal} />
       ) : (
         <div className="grid gap-3 border border-dashed p-4">
           <div className="flex items-start gap-2.5 text-sm">
@@ -377,8 +427,17 @@ function PickupStep({
       {/* Separate boxes: Farmer ready above Pickup location */}
       <div className="grid gap-2.5">
         <FarmerReadyBox readyOn={deal.readyOn} businessDate={businessDate} />
-        {deal.pickupLocation ? <PickupLocationBox location={deal.pickupLocation} /> : null}
+        {deal.pickupLocation ? <PickupLocationBox location={deal.pickupLocation} deal={deal} /> : null}
       </div>
+
+      {!readOnly && deal.dispatch ? (
+        <Alert>
+          <WarningCircleIcon aria-hidden />
+          <AlertDescription>
+            Driver <strong>{deal.dispatch.driverName}</strong> was already dispatched for this pickup. If you change the date, resend updated details from the Collect step.
+          </AlertDescription>
+        </Alert>
+      ) : null}
 
       {readOnly ? (
         <p className="text-sm text-muted-foreground tabular-nums">
@@ -433,14 +492,198 @@ function PickupStep({
   )
 }
 
+function DriverDispatchCard({
+  deal,
+  businessDate,
+  onOpenDispatch,
+}: {
+  deal: AdminDeal
+  businessDate: string
+  onOpenDispatch: (mode: 'dispatch' | 'resend') => void
+}) {
+  const [confirmCancel, setConfirmCancel] = useState(false)
+  const [cancelError, setCancelError] = useState<string | null>(null)
+
+  const cancelMutation = useMutation({
+    mutationFn: () =>
+      apiRequest(`/api/admin/deals/${deal.id}/dispatch/cancel`, {
+        method: 'POST',
+        body: { reason: 'Cancelled by admin' },
+      }),
+    onSuccess: () => invalidateQueries(queryKeys.deals, queryKeys.dispatchAll),
+  })
+
+  if (deal.status !== 'open' || deal.collectedOn || !deal.pickupLocation) return null
+
+  const dispatch = deal.dispatch
+  const isToday = Boolean(deal.pickupScheduledOn && deal.pickupScheduledOn === businessDate)
+  const isOverdue = Boolean(deal.pickupScheduledOn && deal.pickupScheduledOn < businessDate)
+
+  async function handleCancelDispatch() {
+    setCancelError(null)
+    try {
+      await cancelMutation.mutateAsync()
+      setConfirmCancel(false)
+      toastSuccess(`Dispatch for ${dispatch?.driverName ?? 'driver'} cancelled. Remember to inform them.`)
+    } catch (requestError) {
+      setCancelError(getErrorMessage(requestError))
+    }
+  }
+
+  if (!dispatch) {
+    return (
+      <div className="grid gap-3 border border-primary/25 bg-primary/5 p-3.5">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="grid gap-0.5">
+            <div className="flex items-center gap-2">
+              <span className="text-sm font-medium">Send pickup to driver</span>
+              {isOverdue ? (
+                <Badge variant="destructive">Overdue</Badge>
+              ) : isToday ? (
+                <Badge>Pickup today</Badge>
+              ) : null}
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Share location, Maps link, farmer phone, and {deal.quantityQuintals} qtl quantity via WhatsApp or copy for Arattai.
+            </p>
+          </div>
+          <Button type="button" size="sm" onClick={() => onOpenDispatch('dispatch')}>
+            <PaperPlaneTiltIcon data-icon="inline-start" aria-hidden />
+            Send to driver
+          </Button>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="grid gap-3 border bg-muted/25 p-3.5">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="grid gap-0.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 text-sm font-medium">
+              <TruckIcon className="size-4 text-primary" aria-hidden />
+              {dispatch.driverName}
+            </span>
+            {dispatch.vehicleNumber ? (
+              <Badge variant="outline" className="tabular-nums">
+                {dispatch.vehicleNumber}
+              </Badge>
+            ) : null}
+            {dispatch.isStale ? (
+              <Badge variant="destructive">Update needed</Badge>
+            ) : (
+              <Badge variant="secondary">Dispatched</Badge>
+            )}
+          </div>
+          <p className="text-xs text-muted-foreground tabular-nums">
+            <a
+              href={`tel:${dispatch.driverPhoneNumber}`}
+              className="underline-offset-4 hover:text-foreground hover:underline"
+            >
+              {formatPhone(dispatch.driverPhoneNumber)}
+            </a>
+            {' · '}Sent {formatSubmittedAt(dispatch.dispatchedAt)}
+            {dispatch.lastResentAt ? ` · Resent ${formatSubmittedAt(dispatch.lastResentAt)}` : ''}
+          </p>
+        </div>
+        <a
+          href={`tel:${dispatch.driverPhoneNumber}`}
+          className={buttonVariants({ size: 'xs', variant: 'outline' })}
+        >
+          <PhoneIcon aria-hidden />
+          Call driver
+        </a>
+      </div>
+
+      {dispatch.instructions ? (
+        <p className="border bg-background px-2.5 py-1.5 text-xs text-muted-foreground">
+          <strong className="text-foreground">Note:</strong> {dispatch.instructions}
+        </p>
+      ) : null}
+
+      {dispatch.isStale ? (
+        <Alert>
+          <WarningCircleIcon aria-hidden />
+          <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+            <span>
+              The {staleReasonSummary(dispatch.staleReasons)} changed after this was sent to {dispatch.driverName}.
+            </span>
+            <Button type="button" size="xs" onClick={() => onOpenDispatch('resend')}>
+              Send updated details
+            </Button>
+          </AlertDescription>
+        </Alert>
+      ) : null}
+
+      {cancelError ? (
+        <p className="text-xs text-destructive" role="alert">
+          {cancelError}
+        </p>
+      ) : null}
+
+      {confirmCancel ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2.5 text-xs">
+          <span className="text-muted-foreground">
+            Cancel dispatch to {dispatch.driverName}? Remember to let them know.
+          </span>
+          <div className="flex items-center gap-1.5">
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              disabled={cancelMutation.isPending}
+              onClick={() => setConfirmCancel(false)}
+            >
+              Keep
+            </Button>
+            <Button
+              type="button"
+              size="xs"
+              variant="destructive"
+              disabled={cancelMutation.isPending}
+              onClick={() => void handleCancelDispatch()}
+            >
+              {cancelMutation.isPending ? 'Cancelling…' : 'Confirm cancel'}
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center gap-1.5 border-t pt-2.5">
+          {!dispatch.isStale ? (
+            <Button type="button" size="xs" variant="outline" onClick={() => onOpenDispatch('resend')}>
+              <PaperPlaneTiltIcon data-icon="inline-start" aria-hidden />
+              Resend details
+            </Button>
+          ) : null}
+          <Button type="button" size="xs" variant="outline" onClick={() => onOpenDispatch('dispatch')}>
+            Reassign driver
+          </Button>
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            className="ml-auto text-muted-foreground hover:text-destructive"
+            onClick={() => setConfirmCancel(true)}
+          >
+            Cancel dispatch
+          </Button>
+        </div>
+      )}
+    </div>
+  )
+}
+
 function CollectionStep({
   deal,
   businessDate,
   onSaved,
+  onOpenDispatch,
 }: {
   deal: AdminDeal
   businessDate: string
   onSaved: (message: string) => void
+  onOpenDispatch: (mode: 'dispatch' | 'resend') => void
 }) {
   const initial = deal.collectedWeightKg
     ? startingWeight(deal.collectedWeightQuintals, deal.collectedWeightKg)
@@ -506,6 +749,8 @@ function CollectionStep({
           </span>
         ) : null}
       </div>
+
+      <DriverDispatchCard deal={deal} businessDate={businessDate} onOpenDispatch={onOpenDispatch} />
 
       {readOnly ? (
         <div className="grid gap-1 text-sm tabular-nums">
@@ -1239,6 +1484,15 @@ function DealDetailsSidebar({
       value:
         deal.collectedOn && deal.collectedWeightQuintals ? (
           `${deal.collectedWeightQuintals} qtl · ${formatDateForIndia(deal.collectedOn)}`
+        ) : deal.dispatch ? (
+          <span className="inline-flex items-center gap-1.5">
+            <span>{deal.dispatch.driverName}</span>
+            {deal.dispatch.isStale ? (
+              <span className="text-destructive">Update</span>
+            ) : (
+              <span className="text-primary">Sent</span>
+            )}
+          </span>
         ) : (
           <span className="text-muted-foreground">Pending</span>
         ),
@@ -1272,52 +1526,69 @@ function DealDetailsSidebar({
 
   return (
     <aside className="flex w-full shrink-0 flex-col gap-4 border-b bg-muted/25 p-5 md:w-[350px] md:overflow-y-auto md:border-r md:border-b-0 lg:w-[380px]">
-      {/* Farmer header */}
-      <div className="flex items-start gap-3">
-        <FarmerAvatar
-          avatarUrl={deal.farmerAvatarUrl}
-          name={deal.farmerName}
-          size="lg"
-          className="mt-0.5"
-        />
-        <div className="grid min-w-0 flex-1 gap-1.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <DialogTitle className="text-lg leading-snug">
-              <Link
-                to="/farmers/$farmerId"
-                params={{ farmerId: deal.farmerUserId }}
-                className="underline-offset-4 hover:underline"
+      {/* Farmer identity card */}
+      <section className="grid gap-3 border bg-background p-3.5">
+        <div className="flex items-start gap-3">
+          <FarmerAvatar
+            avatarUrl={deal.farmerAvatarUrl}
+            name={deal.farmerName}
+            size="lg"
+            className="mt-0.5 shrink-0"
+          />
+          <div className="grid min-w-0 flex-1 gap-1">
+            <div className="flex flex-wrap items-start justify-between gap-1.5">
+              <DialogTitle className="text-base leading-snug">
+                <Link
+                  to="/farmers/$farmerId"
+                  params={{ farmerId: deal.farmerUserId }}
+                  className="underline-offset-4 hover:underline"
+                >
+                  {farmerLabel(deal, 'Unknown farmer')}
+                </Link>
+              </DialogTitle>
+              <Badge
+                variant={
+                  stage === 'completed'
+                    ? 'default'
+                    : stage === 'cancelled' || stage === 'needs_location'
+                      ? 'destructive'
+                      : 'secondary'
+                }
               >
-                {farmerLabel(deal, 'Unknown farmer')}
-              </Link>
-            </DialogTitle>
-            <Badge
-              variant={
-                stage === 'completed'
-                  ? 'default'
-                  : stage === 'cancelled' || stage === 'needs_location'
-                    ? 'destructive'
-                    : 'secondary'
-              }
-            >
-              {stageLabels[stage]}
-            </Badge>
+                {stageLabels[stage]}
+              </Badge>
+            </div>
+            <DialogDescription className="grid gap-0.5 text-xs tabular-nums">
+              {deal.farmerPhoneNumber ? (
+                <a
+                  href={`tel:${deal.farmerPhoneNumber}`}
+                  className="inline-flex w-fit items-center gap-1 text-foreground/85 underline-offset-4 hover:text-foreground hover:underline"
+                >
+                  <PhoneIcon className="size-3.5" aria-hidden />
+                  {formatPhone(deal.farmerPhoneNumber)}
+                </a>
+              ) : null}
+            </DialogDescription>
           </div>
-          <DialogDescription className="grid gap-0.5 text-xs tabular-nums">
-            {deal.farmerPhoneNumber ? (
-              <a
-                href={`tel:${deal.farmerPhoneNumber}`}
-                className="inline-flex w-fit items-center gap-1 text-foreground/80 underline-offset-4 hover:text-foreground hover:underline"
-              >
-                <PhoneIcon className="size-3.5" aria-hidden />
-                {formatPhone(deal.farmerPhoneNumber)}
-              </a>
-            ) : null}
-            {place ? <span>{place}</span> : null}
-            {farm ? <span>{farm}</span> : null}
-          </DialogDescription>
         </div>
-      </div>
+
+        {place || farm ? (
+          <dl className="grid grid-cols-2 gap-3 border-t pt-2.5 text-xs">
+            {place ? (
+              <div className="grid gap-0.5">
+                <dt className="text-[11px] tracking-wide text-muted-foreground uppercase">Location</dt>
+                <dd className="font-medium text-foreground">{place}</dd>
+              </div>
+            ) : null}
+            {farm ? (
+              <div className="grid gap-0.5">
+                <dt className="text-[11px] tracking-wide text-muted-foreground uppercase">Farm</dt>
+                <dd className="font-medium text-foreground tabular-nums">{farm}</dd>
+              </div>
+            ) : null}
+          </dl>
+        ) : null}
+      </section>
 
       {/* Locked quote terms */}
       <div className="grid gap-3 border bg-background p-3.5">
@@ -1427,6 +1698,7 @@ export function DealWorkspacePanel({
   const [cancelOpen, setCancelOpen] = useState(false)
   const [cancelReason, setCancelReason] = useState('')
   const [cancelError, setCancelError] = useState<string | null>(null)
+  const [dispatchDialogMode, setDispatchDialogMode] = useState<'dispatch' | 'resend' | null>(null)
   const [lastDealId, setLastDealId] = useState<string | undefined>(dealId)
 
   if (dealId !== lastDealId) {
@@ -1436,6 +1708,7 @@ export function DealWorkspacePanel({
     setCancelOpen(false)
     setCancelReason('')
     setCancelError(null)
+    setDispatchDialogMode(null)
   }
 
   const index = dealId ? deals.findIndex((item) => item.id === dealId) : -1
@@ -1631,6 +1904,7 @@ export function DealWorkspacePanel({
                     deal={deal}
                     businessDate={businessDate}
                     onSaved={handleStepSaved}
+                    onOpenDispatch={(mode) => setDispatchDialogMode(mode)}
                   />
                 ) : null}
                 {activeStep === 'inspection' ? (
@@ -1677,6 +1951,14 @@ export function DealWorkspacePanel({
                     {deal.offeredPricePerKg}/kg). The farmer will see this deal as cancelled.
                   </DialogDescription>
                 </DialogHeader>
+                {deal.dispatch ? (
+                  <Alert>
+                    <WarningCircleIcon aria-hidden />
+                    <AlertDescription>
+                      Driver <strong>{deal.dispatch.driverName}</strong> ({formatPhone(deal.dispatch.driverPhoneNumber)}) was already dispatched for this pickup. Cancelling this deal will cancel the dispatch — remember to inform them.
+                    </AlertDescription>
+                  </Alert>
+                ) : null}
                 <div className="grid gap-2">
                   <Label htmlFor="workspace-cancel-reason">Reason</Label>
                   <Textarea
@@ -1703,6 +1985,18 @@ export function DealWorkspacePanel({
             ) : null}
           </DialogContent>
         </Dialog>
+
+        {deal ? (
+          <SendToDriverDialog
+            open={dispatchDialogMode !== null}
+            onOpenChange={(open) => {
+              if (!open) setDispatchDialogMode(null)
+            }}
+            stops={[dealToStopPreview(deal)]}
+            businessDate={businessDate}
+            mode={dispatchDialogMode ?? 'dispatch'}
+          />
+        ) : null}
       </DialogContent>
     </Dialog>
   )

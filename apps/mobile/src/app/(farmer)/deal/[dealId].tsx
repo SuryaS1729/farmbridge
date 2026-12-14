@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { DealStagePill } from "@/components/deal-card";
 import { DealBankAccount } from "@/components/deal-bank-account";
+import { DealDriver } from "@/components/deal-driver";
 import { DealPayments } from "@/components/deal-payments";
 import { DealPickupAddress } from "@/components/deal-pickup-address";
 import { DealTimeline } from "@/components/deal-timeline";
@@ -121,6 +122,12 @@ function DealStatus({ deal }: { deal: FarmerDeal }) {
         {elevateLogistics ? "ACTION NEEDED" : "PICKUP & PAYOUT"}
       </ThemedText>
       <Card style={styles.sectionCard}>
+        {isOpen && !deal.collectedOn && deal.dispatch ? (
+          <>
+            <DealDriver deal={deal} />
+            <View style={[styles.divider, { backgroundColor: theme.border }]} />
+          </>
+        ) : null}
         <DealPickupAddress deal={deal} />
         {!isCancelled ? (
           <>
@@ -143,11 +150,6 @@ function DealStatus({ deal }: { deal: FarmerDeal }) {
       >
         <View style={styles.heroTop}>
           <DealStagePill summary={summary} />
-          {deal.acceptedAt ? (
-            <ThemedText style={styles.heroDate} themeColor="textSecondary">
-              {formatTimestampDate(deal.acceptedAt)}
-            </ThemedText>
-          ) : null}
         </View>
 
         {total ? (
@@ -166,9 +168,11 @@ function DealStatus({ deal }: { deal: FarmerDeal }) {
 
         <View style={[styles.heroStatus, { borderTopColor: theme.border }]}>
           <ThemedText type="smallBold">{summary.headline}</ThemedText>
-          <ThemedText type="small" themeColor="textSecondary">
-            {summary.message}
-          </ThemedText>
+          {summary.message ? (
+            <ThemedText type="small" themeColor="textSecondary">
+              {summary.message}
+            </ThemedText>
+          ) : null}
         </View>
       </Card>
 

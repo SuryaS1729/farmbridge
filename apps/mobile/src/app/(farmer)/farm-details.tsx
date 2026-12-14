@@ -15,15 +15,18 @@ import { ProfilePhotoPicker } from "@/components/profile-photo-picker";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { FORM_KEYBOARD_BOTTOM_OFFSET, FormKeyboardToolbar } from "@/components/ui/form-keyboard-toolbar";
+import { Icon } from "@/components/ui/icon";
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
 import { Space } from "@/constants/theme";
 import { useRefreshOnFocus } from "@/hooks/use-refresh-on-focus";
+import { useTheme } from "@/hooks/use-theme";
 import { authClient } from "@/lib/auth-client";
 import { loadState, profileQuery, queryKeys } from "@/lib/queries";
 
 export default function EditFarmDetailsScreen() {
   const insets = useSafeAreaInsets();
+  const theme = useTheme();
   const scrollRef = useRef<KeyboardAwareScrollViewRef>(null);
   const [photoUploading, setPhotoUploading] = useState(false);
   const { data: session } = authClient.useSession();
@@ -59,7 +62,7 @@ export default function EditFarmDetailsScreen() {
             onPress={() => (router.canGoBack() ? router.back() : router.replace("/profile"))}
             style={styles.backButton}
           >
-            <ThemedText type="smallBold">← Profile</ThemedText>
+            <Icon name="arrowBack" size={22} color={theme.text} />
           </Pressable>
           <ThemedText type="label" themeColor="textSecondary">
             FARM DETAILS
@@ -116,7 +119,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
   },
-  backButton: { paddingVertical: Space.two, paddingRight: Space.four },
+  backButton: { width: 36, height: 36, alignItems: "center", justifyContent: "center", marginLeft: -Space.two },
   intro: { gap: Space.two },
   photoCard: { padding: Space.four },
 });

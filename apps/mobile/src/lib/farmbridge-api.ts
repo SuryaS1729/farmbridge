@@ -33,6 +33,22 @@ export function formatDateForIndia(value: string) {
   return match ? `${match[3]}-${match[2]}-${match[1]}` : value;
 }
 
+/** "2026-12-15" as "15th December 2026". */
+export function formatDateInWords(value: string) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return value;
+  const day = Number(match[3]);
+  const month = Number(match[2]);
+  const months = [
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+  ];
+  if (month < 1 || month > 12) return value;
+  const suffix =
+    day % 100 >= 11 && day % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][day % 10 > 3 ? 0 : day % 10];
+  return `${day}${suffix} ${months[month - 1]} ${match[1]}`;
+}
+
 /**
  * The base price as a starting offer. Base prices can have four decimals (a quintal
  * price converted to kg), but offers take two, so round *up* to stay at or above base.
@@ -213,10 +229,17 @@ export function getMyQuotes() {
   });
 }
 
-export function savePickupLocation(dealId: string, pickupLocation: string) {
+export type SavePickupLocationInput = RequestBody<"/api/deals/{dealId}/pickup-location", "post">;
+
+export function savePickupLocation(
+  dealId: string,
+  input: string | SavePickupLocationInput,
+) {
+  const body: SavePickupLocationInput =
+    typeof input === "string" ? { pickupLocation: input } : input;
   return request<Success<"/api/deals/{dealId}/pickup-location", "post">>(`/api/deals/${dealId}/pickup-location`, {
     method: "POST",
-    body: { pickupLocation },
+    body,
   });
 }
 

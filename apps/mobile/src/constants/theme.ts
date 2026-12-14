@@ -29,6 +29,11 @@ export const Palette = {
   dangerSoftLight: "#FFF0ED",
   dangerOnDark: "#E89A88",
   dangerSoftDark: "#3A2420",
+  // Warm burnt orange for pending states; lighter amber on dark surfaces.
+  warning: "#B85D19",
+  warningSoftLight: "#FDF0E2",
+  warningOnDark: "#F0A45D",
+  warningSoftDark: "#3B2918",
 } as const;
 
 /** Semantic colors used by themed components and screen styles. */
@@ -51,6 +56,8 @@ export const Colors = {
     progress: Palette.progressLight,
     danger: Palette.danger,
     dangerSoft: Palette.dangerSoftLight,
+    warning: Palette.warning,
+    warningSoft: Palette.warningSoftLight,
     darkSurface: Palette.dark,
     onDark: Palette.onDark,
   },
@@ -74,6 +81,8 @@ export const Colors = {
     progress: Palette.progressDark,
     danger: Palette.dangerOnDark,
     dangerSoft: Palette.dangerSoftDark,
+    warning: Palette.warningOnDark,
+    warningSoft: Palette.warningSoftDark,
     darkSurface: Palette.dark,
     onDark: Palette.onDark,
   },

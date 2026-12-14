@@ -1,5 +1,5 @@
-import { CaretLeftIcon, CaretRightIcon, XIcon } from '@phosphor-icons/react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { CaretLeftIcon, CaretRightIcon, PhoneIcon, XIcon } from '@phosphor-icons/react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useState } from 'react'
 
@@ -28,7 +28,6 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
-import { SheetContent } from '@/components/ui/sheet'
 import { Textarea } from '@/components/ui/textarea'
 import { apiRequest, getErrorMessage } from '@/lib/api'
 import {
@@ -43,9 +42,7 @@ import { invalidateQueries, queryKeys } from '@/lib/queries'
 import { cue } from '@/lib/sound'
 import { toastSuccess } from '@/lib/toast'
 import { useNow } from '@/lib/use-now'
-import { DetailRow, farmerDetailQueryOptions, formatPhone, StatusBadge } from '@/pages/farmer-detail'
-
-const RECENT_QUOTE_COUNT = 5
+import { DetailRow, formatPhone, StatusBadge } from '@/pages/farmer-detail'
 
 // The farmer reads these in the app, so they are full sentences in plain words.
 const commonRejectReasons = [
@@ -60,61 +57,6 @@ const commonRejectReasons = [
 function toggleReason(current: string, reason: string) {
   const next = current.includes(reason) ? current.replace(reason, '') : `${current.trim()} ${reason}`
   return next.replace(/ {2,}/g, ' ').trim()
-}
-
-function FarmerHistory({ offer }: { offer: AdminOffer }) {
-  const historyQuery = useQuery(farmerDetailQueryOptions(offer.farmerUserId))
-  const earlier = historyQuery.data?.quotes.filter((quote) => quote.id !== offer.id) ?? []
-  const dealCount = earlier.filter((quote) => quote.dealId).length
-  const collectedCount = earlier.filter((quote) => quote.collectedOn).length
-
-  return (
-    <section className="grid gap-2">
-      <div className="flex items-baseline justify-between gap-4">
-        <h3 className="font-medium">Earlier quotes</h3>
-        <Link
-          to="/farmers/$farmerId"
-          params={{ farmerId: offer.farmerUserId }}
-          className="text-muted-foreground underline underline-offset-4 hover:text-foreground"
-        >
-          Full profile
-        </Link>
-      </div>
-      {historyQuery.isPending ? (
-        <p className="text-muted-foreground">Loading history…</p>
-      ) : !historyQuery.data ? (
-        <div className="flex items-center justify-between gap-2 text-destructive" role="alert">
-          {getErrorMessage(historyQuery.error)}
-          <Button size="xs" variant="outline" onClick={() => void historyQuery.refetch()}>
-            Retry
-          </Button>
-        </div>
-      ) : earlier.length === 0 ? (
-        <p className="text-muted-foreground">This is the farmer’s first quote.</p>
-      ) : (
-        <>
-          <p className="text-muted-foreground tabular-nums">
-            {earlier.length} {earlier.length === 1 ? 'quote' : 'quotes'} · {dealCount}{' '}
-            {dealCount === 1 ? 'deal' : 'deals'} · {collectedCount} collected
-          </p>
-          <ul className="divide-y border-y">
-            {earlier.slice(0, RECENT_QUOTE_COUNT).map((quote) => (
-              <li key={quote.id} className="flex items-center justify-between gap-4 py-2 tabular-nums">
-                <div>
-                  ₹{quote.offeredPricePerKg} / kg · {quote.quantityQuintals} qtl
-                  <span className="block text-xs text-muted-foreground">
-                    {formatSubmittedAt(quote.submittedAt).split(' · ')[0]}
-                    {quote.collectedWeightQuintals ? ` · Collected ${quote.collectedWeightQuintals} qtl` : ''}
-                  </span>
-                </div>
-                <StatusBadge status={quote.status} />
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-    </section>
-  )
 }
 
 type QuoteReviewPanelProps = {
@@ -247,6 +189,10 @@ export function QuoteReviewPanel({ quoteId, offers, loading, onSelect }: QuoteRe
   const expiry = offer ? formatExpiry(offer.expiresAt, now) : null
   const place = offer ? [offer.farmerVillage, offer.farmerMandal].filter(Boolean).join(', ') : ''
 
+  const farm = offer?.farmerFarmSizeAcres
+    ? `${formatPrice(offer.farmerFarmSizeAcres)} acres · ${offer.farmerCocoaTreeCount?.toLocaleString('en-IN') ?? '—'} trees`
+    : null
+
   return (
     <Dialog
       open={quoteId !== undefined}
@@ -254,27 +200,14 @@ export function QuoteReviewPanel({ quoteId, offers, loading, onSelect }: QuoteRe
         if (!open && !deciding) onSelect(undefined)
       }}
     >
-      <SheetContent>
-        <header className="flex items-start justify-between gap-4 border-b p-4 sm:px-6">
-          <div className="flex min-w-0 items-center gap-3">
-            {offer ? (
-              <FarmerAvatar
-                avatarUrl={offer.farmerAvatarUrl}
-                name={offer.farmerName}
-                size="md"
-              />
-            ) : null}
-            <div className="grid min-w-0 gap-1">
-              <DialogTitle className="text-lg">{offer ? farmerLabel(offer, 'Unknown farmer') : 'Quote'}</DialogTitle>
-              <DialogDescription className="tabular-nums">
-                {offer
-                  ? [formatPhone(offer.farmerPhoneNumber), place].filter(Boolean).join(' · ')
-                  : loading
-                    ? 'Loading quote…'
-                    : 'Not in this list'}
-              </DialogDescription>
-            </div>
-          </div>
+      <DialogContent
+        showCloseButton={false}
+        className="flex max-h-[90vh] w-full max-w-[calc(100%-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-lg"
+      >
+        <header className="flex items-center justify-between gap-3 border-b px-5 py-3">
+          <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+            Quote review
+          </span>
           <div className="flex shrink-0 items-center gap-1">
             {found ? (
               <>
@@ -314,7 +247,7 @@ export function QuoteReviewPanel({ quoteId, offers, loading, onSelect }: QuoteRe
         </header>
 
         {/* Keyed so each quote starts scrolled to the top. */}
-        <div key={offer?.id} className="grid flex-1 content-start gap-6 overflow-y-auto p-4 sm:px-6">
+        <div key={offer?.id} className="grid flex-1 content-start gap-4 overflow-y-auto p-5">
           {missing ? (
             <Alert>
               <AlertDescription>
@@ -323,49 +256,106 @@ export function QuoteReviewPanel({ quoteId, offers, loading, onSelect }: QuoteRe
               </AlertDescription>
             </Alert>
           ) : null}
+
           {offer && expiry ? (
             <>
-              <div className="flex items-end justify-between gap-4">
-                <div className="tabular-nums">
-                  <p className="font-heading text-3xl">
-                    ₹{offer.offeredPricePerKg} <span className="text-sm text-muted-foreground">/ kg</span>
-                  </p>
-                  <p className="text-muted-foreground">Base ₹{formatPrice(offer.basePricePerKg)} / kg</p>
+              {/* Farmer identity card */}
+              <section className="grid gap-3 border bg-muted/25 p-4">
+                <div className="flex items-start gap-3.5">
+                  <FarmerAvatar
+                    avatarUrl={offer.farmerAvatarUrl}
+                    name={offer.farmerName}
+                    size="lg"
+                    className="mt-0.5 shrink-0"
+                  />
+                  <div className="grid min-w-0 flex-1 gap-1">
+                    <div className="flex items-start justify-between gap-2">
+                      <DialogTitle className="text-base leading-snug">
+                        <Link
+                          to="/farmers/$farmerId"
+                          params={{ farmerId: offer.farmerUserId }}
+                          className="underline-offset-4 hover:underline"
+                        >
+                          {farmerLabel(offer, 'Unknown farmer')}
+                        </Link>
+                      </DialogTitle>
+                      <StatusBadge status={offer.status} />
+                    </div>
+                    <DialogDescription className="grid gap-0.5 text-xs tabular-nums">
+                      {offer.farmerPhoneNumber ? (
+                        <a
+                          href={`tel:${offer.farmerPhoneNumber}`}
+                          className="inline-flex w-fit items-center gap-1 text-foreground/85 underline-offset-4 hover:text-foreground hover:underline"
+                        >
+                          <PhoneIcon className="size-3.5" aria-hidden />
+                          {formatPhone(offer.farmerPhoneNumber)}
+                        </a>
+                      ) : null}
+                    </DialogDescription>
+                  </div>
                 </div>
-                <div className="grid justify-items-end gap-1">
-                  <StatusBadge status={offer.status} />
-                  <span className={expiry.urgent ? 'font-medium text-destructive' : 'text-muted-foreground'}>
-                    {expiry.label}
-                  </span>
+
+                {place || farm ? (
+                  <dl className="grid grid-cols-2 gap-3 border-t pt-2.5 text-xs">
+                    {place ? (
+                      <div className="grid gap-0.5">
+                        <dt className="text-[11px] tracking-wide text-muted-foreground uppercase">Location</dt>
+                        <dd className="font-medium text-foreground">{place}</dd>
+                      </div>
+                    ) : null}
+                    {farm ? (
+                      <div className="grid gap-0.5">
+                        <dt className="text-[11px] tracking-wide text-muted-foreground uppercase">Farm</dt>
+                        <dd className="font-medium text-foreground tabular-nums">{farm}</dd>
+                      </div>
+                    ) : null}
+                  </dl>
+                ) : null}
+              </section>
+
+              {/* Deal / quote card */}
+              <section className="grid gap-3 border bg-background p-4">
+                <div className="flex items-end justify-between gap-4 border-b pb-3 tabular-nums">
+                  <div>
+                    <p className="font-heading text-3xl leading-none">
+                      ₹{offer.offeredPricePerKg}{' '}
+                      <span className="text-sm font-normal text-muted-foreground">/ kg</span>
+                    </p>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Base ₹{formatPrice(offer.basePricePerKg)} / kg
+                    </p>
+                  </div>
+                  <div className="grid justify-items-end gap-1">
+                    <span className="font-heading text-lg font-medium">{offer.quantityQuintals} qtl</span>
+                    <span className={expiry.urgent ? 'text-xs font-medium text-destructive' : 'text-xs text-muted-foreground'}>
+                      {expiry.label}
+                    </span>
+                  </div>
                 </div>
-              </div>
 
-              <dl>
-                <DetailRow label="Quantity" value={`${offer.quantityQuintals} quintals`} />
-                <DetailRow label="Moisture (self-reported)" value={`${offer.moisturePercent}%`} />
-                <DetailRow label="Beans per 100 g (self-reported)" value={offer.beanCountPer100g} />
-                <DetailRow label="Ready date" value={formatDateForIndia(offer.readyOn)} />
-                <DetailRow label="Pickup address" value={offer.pickupLocation ?? 'Not provided'} />
-                <DetailRow label="Submitted" value={formatSubmittedAt(offer.submittedAt)} />
-                <DetailRow
-                  label="Farm"
-                  value={
-                    offer.farmerFarmSizeAcres
-                      ? `${formatPrice(offer.farmerFarmSizeAcres)} acres · ${offer.farmerCocoaTreeCount?.toLocaleString('en-IN') ?? '—'} trees`
-                      : 'Not provided'
-                  }
-                />
-              </dl>
-
-              <FarmerHistory offer={offer} />
+                <dl className="text-sm">
+                  <DetailRow label="Moisture (self-reported)" value={`${offer.moisturePercent}%`} />
+                  <DetailRow label="Beans per 100 g" value={offer.beanCountPer100g} />
+                  <DetailRow label="Ready date" value={formatDateForIndia(offer.readyOn)} />
+                  <DetailRow label="Pickup address" value={offer.pickupLocation ?? 'Not provided'} />
+                  <DetailRow label="Quote raised on" value={formatSubmittedAt(offer.submittedAt)} />
+                </dl>
+              </section>
             </>
-          ) : null}
+          ) : (
+            <div className="grid gap-1">
+              <DialogTitle className="text-base">{loading ? 'Loading quote…' : 'Quote'}</DialogTitle>
+              <DialogDescription>
+                {loading ? 'Fetching quote details…' : 'Not in this list'}
+              </DialogDescription>
+            </div>
+          )}
         </div>
 
         {offer ? (
-          <footer className="grid gap-3 border-t p-4 sm:px-6">
+          <footer className="grid gap-3 border-t bg-muted/15 px-5 py-4">
             {offer.status !== 'pending' ? (
-              <p className="text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 The base price changed, so the farmer needs to revise this quote before you can accept it.
               </p>
             ) : null}
@@ -546,7 +536,7 @@ export function QuoteReviewPanel({ quoteId, offers, loading, onSelect }: QuoteRe
             ) : null}
           </DialogContent>
         </Dialog>
-      </SheetContent>
+      </DialogContent>
     </Dialog>
   )
 }

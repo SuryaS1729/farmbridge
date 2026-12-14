@@ -14,6 +14,7 @@ import {
   offers,
 } from "../db/schema";
 import { activePaidPaise, paidTotalsByDeal, paymentSummary } from "../lib/deal-payments";
+import { activeDispatchesByDeal, toFarmerDispatchSummary } from "../lib/driver-dispatch";
 import {
   type BankDetailsKey,
   createFarmerBankAccount,
@@ -23,7 +24,12 @@ import {
 } from "../lib/farmer-bank-details";
 import { MAX_BANK_ACCOUNTS_PER_FARMER } from "../validation/bank-details";
 import { createFarmerAddress, ensureFarmerProfileId } from "../lib/farmer-addresses";
-import { MAX_ADDRESSES_PER_FARMER } from "../validation/farmer-address";
+import {
+  MAX_ADDRESSES_PER_FARMER,
+  optionalLatitudeSchema,
+  optionalLongitudeSchema,
+  optionalMapsUrlSchema,
+} from "../validation/farmer-address";
 import { getBusinessDate } from "../lib/business-date";
 import { type ApiContext, withVerifiedActor } from "../lib/with-verified-actor";
 import {
@@ -93,6 +99,9 @@ const offerSchema = z
     beanCountPer100g: decimalString,
     readyOn: isoDate,
     pickupLocation: z.string().nullable(),
+    pickupLatitude: decimalString.nullable(),
+    pickupLongitude: decimalString.nullable(),
+    pickupMapsUrl: z.string().nullable(),
     bankDetailId: z.uuid().nullable().openapi({ description: "The account the farmer chose to be paid into." }),
     status: offerStatusSchema,
     rejectionReason: z.string().nullable(),
@@ -131,6 +140,17 @@ const bankAccountSummarySchema = z
   })
   .openapi("BankAccountSummary");
 
+const farmerDispatchSchema = z
+  .object({
+    driverName: z.string(),
+    driverPhoneNumber: z.string(),
+    vehicleNumber: z.string().nullable(),
+    dispatchedAt: timestamp,
+  })
+  .openapi("FarmerDispatch", {
+    description: "The driver currently assigned by the buying team to collect this deal.",
+  });
+
 /** A quote in the farmer's list, with its deal's details once accepted. */
 const farmerOfferSchema = z
   .object({
@@ -156,7 +176,11 @@ const farmerOfferSchema = z
     dealBeanCountPer100g: decimalString.nullable(),
     dealReadyOn: isoDate.nullable(),
     pickupLocation: z.string().nullable().openapi({ description: "The deal's pickup location." }),
+    pickupLatitude: decimalString.nullable(),
+    pickupLongitude: decimalString.nullable(),
+    pickupMapsUrl: z.string().nullable(),
     pickupScheduledOn: isoDate.nullable(),
+    dispatch: orNull(farmerDispatchSchema),
     collectedOn: isoDate.nullable(),
     collectedWeightKg: decimalString.nullable(),
     collectedWeightQuintals: decimalString.nullable(),
@@ -266,6 +290,9 @@ routes.openapi(listMyOffersRoute, async (c) =>
           dealBeanCountPer100g: deals.beanCountPer100g,
           dealReadyOn: deals.readyOn,
           pickupLocation: deals.pickupLocation,
+          pickupLatitude: deals.pickupLatitude,
+          pickupLongitude: deals.pickupLongitude,
+          pickupMapsUrl: deals.pickupMapsUrl,
           pickupScheduledOn: deals.pickupScheduledOn,
           collectedOn: deals.collectedOn,
           collectedWeightKg: deals.collectedWeightKg,
@@ -288,7 +315,7 @@ routes.openapi(listMyOffersRoute, async (c) =>
         .limit(100);
 
       const dealIds = rows.flatMap((row) => (row.dealId ? [row.dealId] : []));
-      const [paidTotals, paymentRows] = await Promise.all([
+      const [paidTotals, paymentRows, dispatchesByDeal] = await Promise.all([
         paidTotalsByDeal(tx, dealIds),
         dealIds.length === 0
           ? Promise.resolve([])
@@ -304,6 +331,7 @@ routes.openapi(listMyOffersRoute, async (c) =>
               .from(dealPayments)
               .where(and(inArray(dealPayments.dealId, dealIds), isNull(dealPayments.voidedAt)))
               .orderBy(desc(dealPayments.paidOn), desc(dealPayments.recordedAt)),
+        activeDispatchesByDeal(tx, dealIds),
       ]);
       const paymentsByDeal = new Map<string, Omit<(typeof paymentRows)[number], "dealId">[]>();
       for (const { dealId, ...payment } of paymentRows) {
@@ -326,6 +354,7 @@ routes.openapi(listMyOffersRoute, async (c) =>
           ...offer
         }) => ({
           ...offer,
+          dispatch: offer.dealId ? toFarmerDispatchSummary(dispatchesByDeal.get(offer.dealId)) : null,
           bankAccount:
             bankAccountId && bankAccountLabel && bankAccountLast4
               ? {
@@ -375,10 +404,30 @@ const savePickupLocationRoute = createRoute({
     params: z.object({
       dealId: z.uuid({ error: "Invalid deal ID." }).openapi({ param: { name: "dealId", in: "path" } }),
     }),
-    body: jsonBody(z.object({ pickupLocation: z.string().trim().min(5).max(500) })),
+    body: jsonBody(
+      z
+        .object({
+          pickupLocation: z.string().trim().min(5).max(500),
+          pickupLatitude: optionalLatitudeSchema,
+          pickupLongitude: optionalLongitudeSchema,
+          pickupMapsUrl: optionalMapsUrlSchema,
+        })
+        .refine(
+          (data) => (data.pickupLatitude == null) === (data.pickupLongitude == null),
+          { message: "Provide both latitude and longitude together.", path: ["pickupLatitude"] },
+        ),
+    ),
   },
   responses: {
-    200: jsonResponse("The saved pickup location.", z.object({ pickupLocation: z.string() })),
+    200: jsonResponse(
+      "The saved pickup location.",
+      z.object({
+        pickupLocation: z.string(),
+        pickupLatitude: decimalString.nullable(),
+        pickupLongitude: decimalString.nullable(),
+        pickupMapsUrl: z.string().nullable(),
+      }),
+    ),
     400: errorResponse("Invalid deal ID or pickup location."),
     404: errorResponse("Deal not found."),
     409: errorResponse("The deal is closed or the cocoa has already been collected."),
@@ -390,7 +439,7 @@ routes.openapi(
   savePickupLocationRoute,
   async (c) => {
   const { dealId } = c.req.valid("param");
-  const { pickupLocation } = c.req.valid("json");
+  const { pickupLocation, pickupLatitude, pickupLongitude, pickupMapsUrl } = c.req.valid("json");
 
   return withVerifiedActor(c, ["farmer"], async (db, actor) => {
     const result = await db.transaction(async (tx) => {
@@ -400,6 +449,9 @@ routes.openapi(
           offerId: deals.offerId,
           status: deals.status,
           pickupLocation: deals.pickupLocation,
+          pickupLatitude: deals.pickupLatitude,
+          pickupLongitude: deals.pickupLongitude,
+          pickupMapsUrl: deals.pickupMapsUrl,
           collectedOn: deals.collectedOn,
         })
         .from(deals)
@@ -414,7 +466,19 @@ routes.openapi(
       // The driver has already been there; changing directions now would only mislead the admin.
       if (deal.collectedOn) return { kind: "collected" as const };
 
-      await tx.update(deals).set({ pickupLocation }).where(eq(deals.id, deal.id));
+      const nextLatitude = pickupLatitude !== undefined ? pickupLatitude : deal.pickupLatitude;
+      const nextLongitude = pickupLongitude !== undefined ? pickupLongitude : deal.pickupLongitude;
+      const nextMapsUrl = pickupMapsUrl !== undefined ? pickupMapsUrl : deal.pickupMapsUrl;
+
+      await tx
+        .update(deals)
+        .set({
+          pickupLocation,
+          pickupLatitude: nextLatitude,
+          pickupLongitude: nextLongitude,
+          pickupMapsUrl: nextMapsUrl,
+        })
+        .where(eq(deals.id, deal.id));
       await tx.insert(offerEvents).values({
         offerId: deal.offerId,
         eventType: deal.pickupLocation ? "pickup_location_updated" : "pickup_location_provided",
@@ -423,7 +487,12 @@ routes.openapi(
         actorType: "farmer",
         actorId: actor.id,
       });
-      return { kind: "saved" as const };
+      return {
+        kind: "saved" as const,
+        pickupLatitude: nextLatitude,
+        pickupLongitude: nextLongitude,
+        pickupMapsUrl: nextMapsUrl,
+      };
     });
 
     if (result.kind === "missing") return c.json({ error: "Deal not found." }, 404);
@@ -431,7 +500,15 @@ routes.openapi(
     if (result.kind === "collected") {
       return c.json({ error: "Your cocoa has already been collected, so the pickup location can no longer be changed." }, 409);
     }
-    return c.json({ pickupLocation }, 200);
+    return c.json(
+      {
+        pickupLocation,
+        pickupLatitude: result.pickupLatitude,
+        pickupLongitude: result.pickupLongitude,
+        pickupMapsUrl: result.pickupMapsUrl,
+      },
+      200,
+    );
   });
   },
   validationHook({ message: "Enter a pickup location between 5 and 500 characters.", fields: false }),
@@ -541,11 +618,16 @@ async function lockTodaysPrice(tx: Transaction, businessDate: string) {
   return { kind: "ok" as const, price };
 }
 
-/** The address text to copy onto the quote: a saved address, or a new one saved now. */
+/** The address text and optional pin to copy onto the quote: a saved address, or a new one saved now. */
 async function resolvePickupLocation(tx: Transaction, profileId: string, input: OfferInput) {
   if (input.pickupAddressId) {
     const [saved] = await tx
-      .select({ address: farmerAddresses.address })
+      .select({
+        address: farmerAddresses.address,
+        latitude: farmerAddresses.latitude,
+        longitude: farmerAddresses.longitude,
+        mapsUrl: farmerAddresses.mapsUrl,
+      })
       .from(farmerAddresses)
       .where(
         and(
@@ -555,13 +637,25 @@ async function resolvePickupLocation(tx: Transaction, profileId: string, input: 
       )
       .limit(1);
     if (!saved) return { kind: "address_missing" as const };
-    return { kind: "ok" as const, pickupLocation: saved.address };
+    return {
+      kind: "ok" as const,
+      pickupLocation: saved.address,
+      pickupLatitude: saved.latitude,
+      pickupLongitude: saved.longitude,
+      pickupMapsUrl: saved.mapsUrl,
+    };
   }
 
   // A new address typed into the quote form is saved for next time.
   const created = await createFarmerAddress(tx, profileId, input.newPickupAddress!);
   if (!created) return { kind: "address_limit" as const };
-  return { kind: "ok" as const, pickupLocation: created.address };
+  return {
+    kind: "ok" as const,
+    pickupLocation: created.address,
+    pickupLatitude: created.latitude,
+    pickupLongitude: created.longitude,
+    pickupMapsUrl: created.mapsUrl,
+  };
 }
 
 /** The account to pay into: a saved one, or a new one saved now (which needs the encryption key). */
@@ -620,7 +714,15 @@ async function checkQuote(
   const bank = await resolveBankAccount(tx, profileId, actorId, input, key);
   if (bank.kind !== "ok") return bank;
 
-  return { kind: "ok" as const, price, pickupLocation: pickup.pickupLocation, bankDetailId: bank.bankDetailId };
+  return {
+    kind: "ok" as const,
+    price,
+    pickupLocation: pickup.pickupLocation,
+    pickupLatitude: pickup.pickupLatitude,
+    pickupLongitude: pickup.pickupLongitude,
+    pickupMapsUrl: pickup.pickupMapsUrl,
+    bankDetailId: bank.bankDetailId,
+  };
 }
 
 function quoteProblemResponse(c: ApiContext, problem: QuoteProblem) {
@@ -736,7 +838,14 @@ routes.openapi(
 
         const checked = await checkQuote(tx, profile.id, actor.id, input, businessDate, key);
         if (checked.kind !== "ok") return checked;
-        const { price, pickupLocation, bankDetailId } = checked;
+        const {
+          price,
+          pickupLocation,
+          pickupLatitude,
+          pickupLongitude,
+          pickupMapsUrl,
+          bankDetailId,
+        } = checked;
 
         const expiredOffers = await tx
           .select({ id: offers.id })
@@ -777,6 +886,9 @@ routes.openapi(
             beanCountPer100g: input.beanCountPer100g.toString(),
             readyOn: input.readyOn,
             pickupLocation,
+            pickupLatitude,
+            pickupLongitude,
+            pickupMapsUrl,
             bankDetailId,
             submittedAt: now,
             expiresAt: endOfBusinessDay(businessDate),
@@ -893,7 +1005,14 @@ routes.openapi(
 
       const checked = await checkQuote(tx, offer.farmerId, actor.id, input, businessDate, key);
       if (checked.kind !== "ok") return checked;
-      const { price, pickupLocation, bankDetailId } = checked;
+      const {
+        price,
+        pickupLocation,
+        pickupLatitude,
+        pickupLongitude,
+        pickupMapsUrl,
+        bankDetailId,
+      } = checked;
 
       const [revised] = await tx
         .update(offers)
@@ -905,6 +1024,9 @@ routes.openapi(
           beanCountPer100g: input.beanCountPer100g.toString(),
           readyOn: input.readyOn,
           pickupLocation,
+          pickupLatitude,
+          pickupLongitude,
+          pickupMapsUrl,
           bankDetailId,
           status: "pending",
         })

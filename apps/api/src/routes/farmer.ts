@@ -65,6 +65,9 @@ const farmerAddressSchema = z
     id: z.uuid(),
     label: z.string(),
     address: z.string(),
+    latitude: decimalString.nullable(),
+    longitude: decimalString.nullable(),
+    mapsUrl: z.string().nullable(),
     isDefault: z.boolean(),
     createdAt: timestamp,
   })
@@ -404,7 +407,13 @@ routes.openapi(
 
     const [address] = await db
       .update(farmerAddresses)
-      .set({ label: details.label, address: details.address })
+      .set({
+        label: details.label,
+        address: details.address,
+        ...(details.latitude !== undefined ? { latitude: details.latitude } : {}),
+        ...(details.longitude !== undefined ? { longitude: details.longitude } : {}),
+        ...(details.mapsUrl !== undefined ? { mapsUrl: details.mapsUrl } : {}),
+      })
       .where(
         and(
           eq(farmerAddresses.id, addressId),

@@ -62,11 +62,12 @@ export default function ProfileScreen() {
         <View style={styles.topline}>
           <Pressable
             accessibilityRole="button"
+            accessibilityLabel="Go back"
             hitSlop={10}
             onPress={() => router.back()}
             style={styles.backButton}
           >
-            <ThemedText type="smallBold">← Home</ThemedText>
+            <Icon name="arrowBack" size={22} color={theme.text} />
           </Pressable>
           <ThemedText type="label" themeColor="textSecondary">
             PROFILE
@@ -191,7 +192,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
   },
-  backButton: { paddingVertical: Space.two, paddingRight: Space.four },
+  backButton: { width: 36, height: 36, alignItems: "center", justifyContent: "center", marginLeft: -Space.two },
   identity: { alignItems: "center", gap: Space.three },
   identityText: { alignItems: "center", gap: Space.one },
   center: { textAlign: "center" },

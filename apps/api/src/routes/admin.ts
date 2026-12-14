@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import {
   dailyPrices,
+  dealDispatches,
   dealPayments,
   deals,
   farmerBankDetailEvents,
@@ -18,6 +19,7 @@ import {
 import { resolveAvatarUrl } from "../lib/avatars";
 import { getBusinessDate } from "../lib/business-date";
 import { activePaidPaise, fromPaise, paidTotalsByDeal, payablePaise, paymentSummary, toPaise } from "../lib/deal-payments";
+import { activeDispatchesByDeal, toAdminDispatchSummary } from "../lib/driver-dispatch";
 import { rateLimit } from "../lib/rate-limit";
 import { withVerifiedActor } from "../lib/with-verified-actor";
 import { recordInspectionSchema, recordPaymentSchema, voidPaymentSchema } from "../validation/payments";
@@ -321,6 +323,9 @@ routes.post("/api/admin/offers/:offerId/accept", async (c) => {
           readyOn: offer.readyOn,
           // The address sent with the quote becomes the deal's pickup location.
           pickupLocation: offer.pickupLocation,
+          pickupLatitude: offer.pickupLatitude,
+          pickupLongitude: offer.pickupLongitude,
+          pickupMapsUrl: offer.pickupMapsUrl,
           bankDetailId: offer.bankDetailId,
           ...(pickupScheduledOn
             ? { pickupScheduledOn, pickupScheduledAt: now, pickupScheduledBy: actor.id }
@@ -552,6 +557,9 @@ routes.get("/api/admin/farmers/:userId", (c) =>
           id: farmerAddresses.id,
           label: farmerAddresses.label,
           address: farmerAddresses.address,
+          latitude: farmerAddresses.latitude,
+          longitude: farmerAddresses.longitude,
+          mapsUrl: farmerAddresses.mapsUrl,
           isDefault: farmerAddresses.isDefault,
           createdAt: farmerAddresses.createdAt,
         })
@@ -724,6 +732,9 @@ const adminDealSelect = {
   beanCountPer100g: deals.beanCountPer100g,
   readyOn: deals.readyOn,
   pickupLocation: deals.pickupLocation,
+  pickupLatitude: deals.pickupLatitude,
+  pickupLongitude: deals.pickupLongitude,
+  pickupMapsUrl: deals.pickupMapsUrl,
   pickupScheduledOn: deals.pickupScheduledOn,
   collectedOn: deals.collectedOn,
   collectedWeightKg: deals.collectedWeightKg,
@@ -744,6 +755,9 @@ async function attachDealPayments<
     farmerImage: string | null;
     status: "open" | "completed" | "cancelled";
     pickupLocation: string | null;
+    pickupLatitude: string | null;
+    pickupLongitude: string | null;
+    pickupMapsUrl: string | null;
     pickupScheduledOn: string | null;
     collectedOn: string | null;
     quantityKg: string;
@@ -753,7 +767,7 @@ async function attachDealPayments<
   },
 >(db: Parameters<typeof paidTotalsByDeal>[0], env: CloudflareBindings, rows: T[]) {
   const dealIds = rows.map((row) => row.id);
-  const [paidTotals, paymentRows] = await Promise.all([
+  const [paidTotals, paymentRows, dispatchesByDeal] = await Promise.all([
     paidTotalsByDeal(db, dealIds),
     dealIds.length === 0
       ? Promise.resolve([])
@@ -773,6 +787,7 @@ async function attachDealPayments<
           .from(dealPayments)
           .where(inArray(dealPayments.dealId, dealIds))
           .orderBy(desc(dealPayments.paidOn), desc(dealPayments.recordedAt)),
+    activeDispatchesByDeal(db, dealIds),
   ]);
   const paymentsByDeal = new Map<string, Omit<(typeof paymentRows)[number], "dealId">[]>();
   for (const { dealId, ...payment } of paymentRows) {
@@ -794,6 +809,7 @@ async function attachDealPayments<
     acceptedWeightQuintals: deal.acceptedWeightKg
       ? kilogramsToQuintals(deal.acceptedWeightKg)
       : null,
+    dispatch: toAdminDispatchSummary(dispatchesByDeal.get(deal.id), deal),
     ...paymentSummary(deal, paidTotals.get(deal.id)),
     payments: paymentsByDeal.get(deal.id) ?? [],
   }));
@@ -1011,6 +1027,10 @@ routes.post("/api/admin/deals/:dealId/collection", async (c) => {
         collectionRecordedBy: actor.id,
         updatedAt: now,
       }).where(eq(deals.id, deal.id));
+      await tx
+        .update(dealDispatches)
+        .set({ status: "completed", endedAt: now, updatedAt: now })
+        .where(and(eq(dealDispatches.dealId, deal.id), eq(dealDispatches.status, "active")));
       await tx.insert(offerEvents).values({
         offerId: deal.offerId,
         eventType: deal.collectedOn ? "pickup_collection_updated" : "pickup_collected",
@@ -1372,6 +1392,15 @@ routes.post("/api/admin/deals/:dealId/cancel", async (c) => {
         .update(deals)
         .set({ status: "cancelled", updatedAt: now })
         .where(eq(deals.id, deal.id));
+      await tx
+        .update(dealDispatches)
+        .set({
+          status: "cancelled",
+          endedAt: now,
+          endedReason: parsed.data.reason,
+          updatedAt: now,
+        })
+        .where(and(eq(dealDispatches.dealId, deal.id), eq(dealDispatches.status, "active")));
 
       await tx.insert(offerEvents).values({
         offerId: deal.offerId,
@@ -1633,6 +1662,9 @@ routes.get("/api/admin/dispatch", async (c) => {
         farmerMandal: farmerProfile.mandal,
         pickupScheduledOn: deals.pickupScheduledOn,
         pickupLocation: deals.pickupLocation,
+        pickupLatitude: deals.pickupLatitude,
+        pickupLongitude: deals.pickupLongitude,
+        pickupMapsUrl: deals.pickupMapsUrl,
         quantityKg: deals.quantityKg,
         offeredPricePerKg: deals.offeredPricePerKg,
         moisturePercent: deals.moisturePercent,
@@ -1650,12 +1682,18 @@ routes.get("/api/admin/dispatch", async (c) => {
       )
       .limit(200);
 
+    const dispatchesByDeal = await activeDispatchesByDeal(
+      db,
+      rows.map((row) => row.id),
+    );
+
     const stops = rows.map(({ farmerImage, ...row }) => ({
       ...row,
       farmerAvatarUrl: resolveAvatarUrl(c.env, farmerImage),
       quantityQuintals: kilogramsToQuintals(row.quantityKg),
       isOverdue: Boolean(row.pickupScheduledOn && row.pickupScheduledOn < businessDate),
       isToday: row.pickupScheduledOn === businessDate,
+      dispatch: toAdminDispatchSummary(dispatchesByDeal.get(row.id), row),
     }));
 
     return c.json({
