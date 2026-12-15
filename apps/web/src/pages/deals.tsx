@@ -246,7 +246,11 @@ function DealBoardCard({
             <p className="truncate text-xs text-muted-foreground">{place || 'Village not provided'}</p>
           </div>
         </div>
-        {isOverdue ? (
+        {deal.rescheduleRequest?.status === 'pending' ? (
+          <Badge variant="outline" className="shrink-0 border-amber-500/50 text-amber-700 dark:text-amber-300">
+            Reschedule
+          </Badge>
+        ) : isOverdue ? (
           <Badge variant="destructive" className="shrink-0">
             Overdue
           </Badge>
@@ -286,6 +290,11 @@ function DealBoardCard({
             <p className="font-medium text-foreground">
               Pickup {deal.pickupScheduledOn ? formatDateForIndia(deal.pickupScheduledOn) : '—'}
             </p>
+            {deal.rescheduleRequest?.status === 'pending' ? (
+              <p className="font-medium text-amber-700 dark:text-amber-400">
+                Requested → {formatDateForIndia(deal.rescheduleRequest.requestedPickupDate)}
+              </p>
+            ) : null}
             {deal.pickupLocation ? (
               <p className="truncate text-muted-foreground">{deal.pickupLocation}</p>
             ) : null}
@@ -297,9 +306,11 @@ function DealBoardCard({
               >
                 <TruckIcon className="size-3.5 shrink-0" aria-hidden />
                 <span className="truncate">
-                  {deal.dispatch.isStale
-                    ? `Update needed · ${deal.dispatch.driverName}`
-                    : `Sent to ${deal.dispatch.driverName}`}
+                  {deal.dispatch.driverReport
+                    ? `Picked up ${deal.dispatch.driverReport.weightQuintals} qtl · Confirm`
+                    : deal.dispatch.isStale
+                      ? `Update needed · ${deal.dispatch.driverName}`
+                      : `Sent to ${deal.dispatch.driverName}`}
                 </span>
               </p>
             ) : null}
@@ -410,7 +421,11 @@ function KeyInfoCell({ deal, today }: { deal: AdminDeal; today: string }) {
           <span className="font-medium">
             Pickup {deal.pickupScheduledOn ? formatDateForIndia(deal.pickupScheduledOn) : '—'}
           </span>
-          {isOverdue ? (
+          {deal.rescheduleRequest?.status === 'pending' ? (
+            <span className="font-medium text-amber-700 dark:text-amber-400">
+              Reschedule → {formatDateForIndia(deal.rescheduleRequest.requestedPickupDate)}
+            </span>
+          ) : isOverdue ? (
             <span className="font-medium text-destructive">Overdue</span>
           ) : isToday ? (
             <span className="font-medium text-primary">Today</span>
@@ -426,9 +441,11 @@ function KeyInfoCell({ deal, today }: { deal: AdminDeal; today: string }) {
             }`}
           >
             <TruckIcon className="size-3 shrink-0" aria-hidden />
-            {deal.dispatch.isStale
-              ? `Update needed · ${deal.dispatch.driverName}`
-              : `Sent to ${deal.dispatch.driverName}`}
+            {deal.dispatch.driverReport
+              ? `Picked up ${deal.dispatch.driverReport.weightQuintals} qtl · Confirm`
+              : deal.dispatch.isStale
+                ? `Update needed · ${deal.dispatch.driverName}`
+                : `Sent to ${deal.dispatch.driverName}`}
           </span>
         ) : null}
       </div>

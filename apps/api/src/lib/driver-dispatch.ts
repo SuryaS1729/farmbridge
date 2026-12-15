@@ -2,12 +2,25 @@ import { and, eq, inArray } from "drizzle-orm";
 
 import type { createDb } from "../db/client";
 import { dealDispatches } from "../db/schema";
+import type { AvatarImageType } from "./avatars";
 
 type Database = ReturnType<typeof createDb>["db"];
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
 type DbLike = Database | Transaction;
 
 export type DispatchChannel = "whatsapp_link" | "manual_copy" | "whatsapp_api" | "arattai_api";
+
+export const MAX_HANDOFF_OTP_ATTEMPTS = 5;
+
+export type DriverPickupReport = {
+  weightKg: string;
+  weightQuintals: string;
+  unit: "kg" | "quintal";
+  note: string | null;
+  photoUrl: string | null;
+  reportedAt: string;
+  otpVerified: boolean;
+};
 
 export type ActiveDispatchSummary = {
   id: string;
@@ -21,6 +34,9 @@ export type ActiveDispatchSummary = {
   instructions: string | null;
   dispatchedAt: string;
   lastResentAt: string | null;
+  slipTokenExpiresAt: string | null;
+  otpLocked: boolean;
+  driverReport: DriverPickupReport | null;
   isStale: boolean;
   staleReasons: Array<"pickup_date" | "pickup_location" | "maps_url">;
 };
@@ -30,6 +46,8 @@ export type FarmerDispatchSummary = {
   driverPhoneNumber: string;
   vehicleNumber: string | null;
   dispatchedAt: string;
+  handoffOtp: string | null;
+  handoffVerified: boolean;
 };
 
 export type DriverStopInfo = {
@@ -145,6 +163,7 @@ export function buildSingleStopMessage(
     businessDate?: string;
     instructions?: string | null;
     adminPhoneNumber?: string | null;
+    slipUrl?: string | null;
   } = {},
 ): string {
   const place = [stop.farmerVillage, stop.farmerMandal].filter(Boolean).join(", ");
@@ -166,6 +185,9 @@ export function buildSingleStopMessage(
   if (options.instructions?.trim()) {
     lines.push("", `Note: ${options.instructions.trim()}`);
   }
+  if (options.slipUrl) {
+    lines.push("", `Pickup slip (call, navigate & mark picked up): ${options.slipUrl}`);
+  }
   if (options.adminPhoneNumber) {
     lines.push("", `Admin contact: ${formatPhoneForMessage(options.adminPhoneNumber)}`);
   }
@@ -182,6 +204,7 @@ export function buildMultiStopMessage(
     businessDate?: string;
     instructions?: string | null;
     adminPhoneNumber?: string | null;
+    slipUrl?: string | null;
   } = {},
 ): string {
   const totalKg = stops.reduce((sum, s) => sum + (Number(s.quantityKg) || 0), 0);
@@ -221,6 +244,9 @@ export function buildMultiStopMessage(
   if (options.instructions?.trim()) {
     lines.push(`Note: ${options.instructions.trim()}`);
   }
+  if (options.slipUrl) {
+    lines.push(`Pickup slip (call, navigate & mark stops picked up): ${options.slipUrl}`);
+  }
   if (options.adminPhoneNumber) {
     lines.push(`Admin contact: ${formatPhoneForMessage(options.adminPhoneNumber)}`);
   }
@@ -232,6 +258,150 @@ export function buildMultiStopMessage(
 export function buildWhatsAppUrl(driverPhoneNumber: string, message: string): string {
   const digits = phoneForWhatsApp(driverPhoneNumber);
   return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
+}
+
+// ---------- Pickup slip tokens & scale photo storage ----------
+
+const SLIP_TOKEN_PATTERN = /^[A-Za-z0-9_-]{32,80}$/;
+const UUID_SEGMENT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const PHOTO_FILENAME_SEGMENT =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|png|webp)$/;
+
+/** Generates a random 4-digit pickup handoff code ("1000"–"9999") using unbiased rejection sampling. */
+export function generateHandoffOtp(): string {
+  const buf = new Uint32Array(1);
+  const limit = 0x1_0000_0000 - (0x1_0000_0000 % 9000);
+  let value = 0;
+  do {
+    crypto.getRandomValues(buf);
+    value = buf[0]!;
+  } while (value >= limit);
+  return String(1000 + (value % 9000));
+}
+
+export function isValidHandoffOtp(value: string): boolean {
+  return /^\d{4}$/.test(value);
+}
+
+/** Constant-time equality for short verification codes. */
+export function constantTimeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+/** Generates a 32-byte cryptographically random URL-safe pickup slip token. */
+export function generateSlipToken(): string {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+export function isValidSlipTokenFormat(token: string): boolean {
+  return SLIP_TOKEN_PATTERN.test(token);
+}
+
+/** SHA-256 hex digest stored in Postgres instead of the raw pickup slip token. */
+export async function hashSlipToken(token: string): Promise<string> {
+  const data = new TextEncoder().encode(token);
+  const digest = await crypto.subtle.digest("SHA-256", data);
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/** Expires 72 hours after the latest pickup date (end of IST day) or 72 hours from now. */
+export function computeSlipExpiry(pickupDates: Array<string | null>, now = new Date()): Date {
+  let anchorMs = now.getTime();
+  for (const iso of pickupDates) {
+    if (!iso) continue;
+    const endOfDayMs = Date.parse(`${iso}T23:59:59+05:30`);
+    if (!Number.isNaN(endOfDayMs) && endOfDayMs > anchorMs) {
+      anchorMs = endOfDayMs;
+    }
+  }
+  return new Date(anchorMs + 72 * 60 * 60 * 1000);
+}
+
+/** Resolves the web origin used to build driver pickup slip links. */
+export function resolvePublicWebOrigin(
+  env: CloudflareBindings,
+  requestOrigin: string | undefined,
+): string {
+  const configured = (env as unknown as { PUBLIC_WEB_URL?: string }).PUBLIC_WEB_URL?.trim();
+  if (configured) return configured.replace(/\/+$/, "");
+  if (requestOrigin && /^https?:\/\//i.test(requestOrigin)) {
+    return requestOrigin.replace(/\/+$/, "");
+  }
+  return "http://localhost:5173";
+}
+
+export function buildPickupSlipUrl(origin: string, token: string): string {
+  return `${origin.replace(/\/+$/, "")}/p/${token}`;
+}
+
+export function buildPickupPhotoKey(dispatchId: string, ext: AvatarImageType["ext"]): string {
+  if (!UUID_SEGMENT.test(dispatchId)) {
+    throw new Error("Invalid dispatch ID for pickup photo storage.");
+  }
+  return `pickup-slips/${dispatchId}/${crypto.randomUUID()}.${ext}`;
+}
+
+export function parseMediaPickupPhotoParams(dispatchId: string, filename: string): string | null {
+  if (!UUID_SEGMENT.test(dispatchId) || !PHOTO_FILENAME_SEGMENT.test(filename)) {
+    return null;
+  }
+  return `pickup-slips/${dispatchId}/${filename}`;
+}
+
+export function resolvePickupPhotoUrl(
+  env: CloudflareBindings | undefined,
+  key: string | null | undefined,
+): string | null {
+  if (!key) return null;
+  const publicBase = (env as unknown as { R2_PUBLIC_URL?: string } | undefined)?.R2_PUBLIC_URL?.trim();
+  if (publicBase) {
+    return `${publicBase.replace(/\/+$/, "")}/${key}`;
+  }
+  return `/api/media/${key}`;
+}
+
+function kgToQuintals(value: string): string {
+  const [whole, fraction = ""] = value.split(".");
+  const milliKilograms = BigInt(whole) * 1_000n + BigInt(fraction.padEnd(3, "0"));
+  const wholeQuintals = milliKilograms / 100_000n;
+  const fractionQuintals = (milliKilograms % 100_000n)
+    .toString()
+    .padStart(5, "0")
+    .replace(/0+$/, "");
+  return fractionQuintals ? `${wholeQuintals}.${fractionQuintals}` : wholeQuintals.toString();
+}
+
+export function toDriverPickupReport(
+  dispatch: Pick<
+    typeof dealDispatches.$inferSelect,
+    | "driverReportedWeightKg"
+    | "driverReportedUnit"
+    | "driverReportedNote"
+    | "driverReportedPhotoKey"
+    | "driverReportedAt"
+    | "handoffOtpVerifiedAt"
+  >,
+  env?: CloudflareBindings,
+): DriverPickupReport | null {
+  if (!dispatch.driverReportedWeightKg || !dispatch.driverReportedAt) return null;
+  return {
+    weightKg: dispatch.driverReportedWeightKg,
+    weightQuintals: kgToQuintals(dispatch.driverReportedWeightKg),
+    unit: dispatch.driverReportedUnit ?? "quintal",
+    note: dispatch.driverReportedNote,
+    photoUrl: resolvePickupPhotoUrl(env, dispatch.driverReportedPhotoKey),
+    reportedAt: dispatch.driverReportedAt.toISOString(),
+    otpVerified: Boolean(dispatch.handoffOtpVerifiedAt),
+  };
 }
 
 /** Computes whether an active dispatch is stale compared to the deal's current pickup details. */
@@ -301,6 +471,7 @@ export function toAdminDispatchSummary(
     pickupLongitude: string | null;
     pickupMapsUrl: string | null;
   },
+  env?: CloudflareBindings,
 ): ActiveDispatchSummary | null {
   if (!dispatch) return null;
   const staleReasons = computeDispatchStaleness(dispatch, deal);
@@ -316,6 +487,13 @@ export function toAdminDispatchSummary(
     instructions: dispatch.instructions,
     dispatchedAt: dispatch.dispatchedAt.toISOString(),
     lastResentAt: dispatch.lastResentAt ? dispatch.lastResentAt.toISOString() : null,
+    slipTokenExpiresAt: dispatch.slipTokenExpiresAt
+      ? dispatch.slipTokenExpiresAt.toISOString()
+      : null,
+    otpLocked:
+      !dispatch.handoffOtpVerifiedAt &&
+      dispatch.handoffOtpAttempts >= MAX_HANDOFF_OTP_ATTEMPTS,
+    driverReport: toDriverPickupReport(dispatch, env),
     isStale: staleReasons.length > 0,
     staleReasons,
   };
@@ -330,5 +508,7 @@ export function toFarmerDispatchSummary(
     driverPhoneNumber: dispatch.driverPhoneNumber,
     vehicleNumber: dispatch.vehicleNumber,
     dispatchedAt: dispatch.dispatchedAt.toISOString(),
+    handoffOtp: dispatch.handoffOtp,
+    handoffVerified: Boolean(dispatch.handoffOtpVerifiedAt),
   };
 }

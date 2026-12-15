@@ -4,6 +4,8 @@ import {
   findActiveDeals,
   findOpenQuote,
   formatDateForIndia,
+  formatDateInWords,
+  formatDateShort,
   formatPricePerKg,
   formatQuantity,
   formatRupeeAmount,
@@ -70,6 +72,14 @@ export type OrderAction =
   | { kind: "new_quote"; label: string; primary: boolean }
   | { kind: "open_deal"; label: string; dealId: string; primary: boolean };
 
+export type OrderPickupHandoff = {
+  driverName: string;
+  driverPhoneNumber: string;
+  vehicleNumber: string | null;
+  code: string | null;
+  verified: boolean;
+};
+
 export type OrderStatus = {
   key: string;
   stage: OrderStage;
@@ -82,6 +92,10 @@ export type OrderStatus = {
   /** A deal's worth at the agreed price: estimated until the cocoa is weighed. Null for a quote or a cancelled deal. */
   total: { label: string; value: string } | null;
   message: string;
+  /** A short date shown as a pill under the headline (e.g. the pickup date). */
+  datePill?: string | null;
+  /** Active driver dispatch + 4-digit farmer handoff code shown right on the Home card. */
+  pickupHandoff?: OrderPickupHandoff | null;
   /** Set for a deal: tapping the card opens its status screen. */
   dealId: string | null;
   action: OrderAction | null;
@@ -180,6 +194,17 @@ export function dealOrderStatus(deal: FarmerDeal): OrderStatus {
     action,
   });
 
+  const pickupHandoff: OrderPickupHandoff | null =
+    deal.dealStatus === "open" && !deal.collectedOn && deal.dispatch
+      ? {
+          driverName: deal.dispatch.driverName,
+          driverPhoneNumber: deal.dispatch.driverPhoneNumber,
+          vehicleNumber: deal.dispatch.vehicleNumber,
+          code: deal.dispatch.handoffOtp,
+          verified: deal.dispatch.handoffVerified,
+        }
+      : null;
+
   if (deal.dealStatus === "cancelled") {
     return make("cancelled", "Deal cancelled", "No driver will come for this cocoa.");
   }
@@ -193,25 +218,51 @@ export function dealOrderStatus(deal: FarmerDeal): OrderStatus {
         { kind: "open_deal", label: "Choose pickup address  →", dealId: deal.dealId, primary: true },
       );
     case "awaiting_schedule":
+      if (pickupHandoff) {
+        return {
+          ...make("pickup_today", "Driver assigned", ""),
+          terms: null,
+          total: null,
+          pickupHandoff,
+        };
+      }
       return make("accepted", "Quote accepted", "The buying team will set a pickup date soon.");
     case "pickup_scheduled": {
       const date = deal.pickupScheduledOn!;
       const days = daysBetween(todayInIndia(), date);
       if (days === 0) {
-        return make("pickup_today", "Pickup is today", "");
+        return {
+          ...make("pickup_today", "Pickup today", ""),
+          terms: null,
+          total: null,
+          datePill: formatDateShort(date),
+          pickupHandoff,
+        };
       }
       if (days < 0) {
-        return make(
-          "pickup_overdue",
-          `Pickup was due ${formatDateForIndia(date)}`,
-          "The collection hasn't been recorded yet. If the driver hasn't come, keep your cocoa ready.",
-        );
+        return {
+          ...make(
+            "pickup_overdue",
+            `Pickup was due ${formatDateForIndia(date)}`,
+            pickupHandoff
+              ? ""
+              : "The collection hasn't been recorded yet. If the driver hasn't come, keep your cocoa ready.",
+          ),
+          pickupHandoff,
+        };
       }
-      return make(
-        "scheduled",
-        `Pickup on ${formatDateForIndia(date)}`,
-        `${days === 1 ? "Tomorrow" : `In ${days} days`}. Keep your cocoa ready at your pickup address.`,
-      );
+      return {
+        ...make(
+          "scheduled",
+          days === 1 ? "Pickup tomorrow" : `Pickup on ${formatDateInWords(date, false)}`,
+          "",
+        ),
+        step: pickupHandoff ? STEP.pickup_today : STEP.scheduled,
+        terms: null,
+        total: null,
+        datePill: formatDateShort(date),
+        pickupHandoff,
+      };
     }
     case "collected": {
       // "5 quintals (500 kg) of 5.2 quintals (520 kg) accepted", when some was turned down.
@@ -265,8 +316,11 @@ export function dealOrderStatus(deal: FarmerDeal): OrderStatus {
   }
 }
 
-/** Sort order statuses most urgent first, so the card needing action sits on top. */
+/** Sort order statuses most urgent first, so a dispatched pickup with a code sits right on top. */
 export function compareOrderStatuses(a: OrderStatus, b: OrderStatus) {
+  const aActiveCode = Boolean(a.pickupHandoff && !a.pickupHandoff.verified);
+  const bActiveCode = Boolean(b.pickupHandoff && !b.pickupHandoff.verified);
+  if (aActiveCode !== bActiveCode) return aActiveCode ? -1 : 1;
   return PRIORITY[a.stage] - PRIORITY[b.stage];
 }
 

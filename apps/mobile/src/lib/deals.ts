@@ -1,6 +1,7 @@
 import {
   dealStage,
   formatDateForIndia,
+  formatDateInWords,
   formatQuantity,
   formatRupeeAmount,
   formatRupees,
@@ -78,7 +79,7 @@ export function describeDeal(deal: FarmerDeal): DealSummary {
         return {
           label: "DRIVER ASSIGNED",
           headline: `${deal.dispatch.driverName} is assigned for pickup`,
-          message: "You can call the driver below if needed.",
+          message: "",
           highlighted: true,
         };
       }
@@ -111,14 +112,14 @@ export function describeDeal(deal: FarmerDeal): DealSummary {
           headline:
             date === today
               ? `${driver.driverName} is coming today`
-              : `Pickup on ${formatDateForIndia(date)}`,
-          message: "You can call the driver below if needed.",
+              : `Pickup on ${formatDateInWords(date)}`,
+          message: "",
           highlighted: true,
         };
       }
       return {
         label: "PICKUP SCHEDULED",
-        headline: date === today ? "Driver comes today" : `Pickup on ${formatDateForIndia(date)}`,
+        headline: date === today ? "Driver comes today" : `Pickup on ${formatDateInWords(date)}`,
         message: "",
         highlighted: true,
       };

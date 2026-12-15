@@ -679,6 +679,20 @@ export const dealDispatches = pgTable(
       .defaultNow()
       .notNull(),
     lastResentAt: timestamp("last_resent_at", { withTimezone: true }),
+    // SHA-256 hex digest of the unguessable pickup-slip link token; shared across a batch run.
+    slipTokenHash: text("slip_token_hash"),
+    slipTokenExpiresAt: timestamp("slip_token_expires_at", { withTimezone: true }),
+    // 4-digit pickup code shown only to the farmer; driver enters it on the pickup slip after weighing.
+    handoffOtp: char("handoff_otp", { length: 4 }),
+    handoffOtpAttempts: integer("handoff_otp_attempts").default(0).notNull(),
+    handoffOtpVerifiedAt: timestamp("handoff_otp_verified_at", { withTimezone: true }),
+    // Weight & optional scale photo reported by the driver via the no-login pickup slip.
+    // Pre-fills admin Step 3 (Collect) rather than overwriting official collection directly.
+    driverReportedWeightKg: numeric("driver_reported_weight_kg", { precision: 12, scale: 3 }),
+    driverReportedUnit: text("driver_reported_unit", { enum: ["kg", "quintal"] }),
+    driverReportedNote: text("driver_reported_note"),
+    driverReportedPhotoKey: text("driver_reported_photo_key"),
+    driverReportedAt: timestamp("driver_reported_at", { withTimezone: true }),
     endedAt: timestamp("ended_at", { withTimezone: true }),
     endedReason: text("ended_reason"),
     updatedAt: timestamp("updated_at", { withTimezone: true })
@@ -715,11 +729,93 @@ export const dealDispatches = pgTable(
       "deal_dispatches_ended_reason_length_check",
       sql`${table.endedReason} is null or length(${table.endedReason}) <= 500`,
     ),
+    check(
+      "deal_dispatches_reported_weight_positive_check",
+      sql`${table.driverReportedWeightKg} is null or ${table.driverReportedWeightKg} > 0`,
+    ),
+    check(
+      "deal_dispatches_reported_fields_together_check",
+      sql`(${table.driverReportedWeightKg} is null) = (${table.driverReportedAt} is null)`,
+    ),
+    check(
+      "deal_dispatches_reported_unit_check",
+      sql`${table.driverReportedUnit} is null or ${table.driverReportedUnit} IN ('kg', 'quintal')`,
+    ),
+    check(
+      "deal_dispatches_reported_note_length_check",
+      sql`${table.driverReportedNote} is null or length(${table.driverReportedNote}) <= 500`,
+    ),
+    check(
+      "deal_dispatches_handoff_otp_check",
+      sql`${table.handoffOtp} is null or ${table.handoffOtp} ~ '^[0-9]{4}$'`,
+    ),
+    check(
+      "deal_dispatches_handoff_otp_attempts_check",
+      sql`${table.handoffOtpAttempts} >= 0`,
+    ),
     uniqueIndex("deal_dispatches_one_active_per_deal_idx")
       .on(table.dealId)
       .where(sql`${table.status} = 'active'`),
     index("deal_dispatches_deal_history_idx").on(table.dealId, table.dispatchedAt.desc()),
     index("deal_dispatches_batch_idx").on(table.batchId, table.stopOrder),
+    index("deal_dispatches_slip_token_idx").on(table.slipTokenHash),
+  ],
+);
+
+// Farmer-initiated requests to move a scheduled pickup to another date.
+// At most one pending request per deal; admin approval updates deals.pickupScheduledOn
+// and flags any active driver dispatch as stale.
+export const pickupRescheduleRequests = pgTable(
+  "pickup_reschedule_requests",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    dealId: uuid("deal_id")
+      .notNull()
+      .references(() => deals.id, { onDelete: "cascade" }),
+    currentPickupDate: date("current_pickup_date").notNull(),
+    requestedPickupDate: date("requested_pickup_date").notNull(),
+    reason: text("reason"),
+    status: text("status", {
+      enum: ["pending", "approved", "declined", "withdrawn", "cancelled"],
+    })
+      .default("pending")
+      .notNull(),
+    requestedBy: text("requested_by")
+      .notNull()
+      .references(() => user.id),
+    requestedAt: timestamp("requested_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    decidedBy: text("decided_by").references(() => user.id),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    adminNote: text("admin_note"),
+    approvedPickupDate: date("approved_pickup_date"),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    check(
+      "pickup_reschedule_status_check",
+      sql`${table.status} IN ('pending', 'approved', 'declined', 'withdrawn', 'cancelled')`,
+    ),
+    check(
+      "pickup_reschedule_different_date_check",
+      sql`${table.requestedPickupDate} <> ${table.currentPickupDate}`,
+    ),
+    check(
+      "pickup_reschedule_reason_length_check",
+      sql`${table.reason} is null or length(${table.reason}) <= 500`,
+    ),
+    check(
+      "pickup_reschedule_admin_note_length_check",
+      sql`${table.adminNote} is null or length(${table.adminNote}) <= 500`,
+    ),
+    uniqueIndex("pickup_reschedule_one_pending_per_deal_idx")
+      .on(table.dealId)
+      .where(sql`${table.status} = 'pending'`),
+    index("pickup_reschedule_deal_history_idx").on(table.dealId, table.requestedAt.desc()),
   ],
 );
 

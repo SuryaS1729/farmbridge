@@ -13,6 +13,7 @@ import {
   farmerProfile,
   offerEvents,
   offers,
+  pickupRescheduleRequests,
   priceRevisions,
   user,
 } from "../db/schema";
@@ -20,6 +21,7 @@ import { resolveAvatarUrl } from "../lib/avatars";
 import { getBusinessDate } from "../lib/business-date";
 import { activePaidPaise, fromPaise, paidTotalsByDeal, payablePaise, paymentSummary, toPaise } from "../lib/deal-payments";
 import { activeDispatchesByDeal, toAdminDispatchSummary } from "../lib/driver-dispatch";
+import { latestRescheduleRequestsByDeal, toRescheduleSummary } from "../lib/pickup-reschedule";
 import { rateLimit } from "../lib/rate-limit";
 import { withVerifiedActor } from "../lib/with-verified-actor";
 import { recordInspectionSchema, recordPaymentSchema, voidPaymentSchema } from "../validation/payments";
@@ -767,7 +769,7 @@ async function attachDealPayments<
   },
 >(db: Parameters<typeof paidTotalsByDeal>[0], env: CloudflareBindings, rows: T[]) {
   const dealIds = rows.map((row) => row.id);
-  const [paidTotals, paymentRows, dispatchesByDeal] = await Promise.all([
+  const [paidTotals, paymentRows, dispatchesByDeal, reschedulesByDeal] = await Promise.all([
     paidTotalsByDeal(db, dealIds),
     dealIds.length === 0
       ? Promise.resolve([])
@@ -788,6 +790,7 @@ async function attachDealPayments<
           .where(inArray(dealPayments.dealId, dealIds))
           .orderBy(desc(dealPayments.paidOn), desc(dealPayments.recordedAt)),
     activeDispatchesByDeal(db, dealIds),
+    latestRescheduleRequestsByDeal(db, dealIds),
   ]);
   const paymentsByDeal = new Map<string, Omit<(typeof paymentRows)[number], "dealId">[]>();
   for (const { dealId, ...payment } of paymentRows) {
@@ -809,7 +812,8 @@ async function attachDealPayments<
     acceptedWeightQuintals: deal.acceptedWeightKg
       ? kilogramsToQuintals(deal.acceptedWeightKg)
       : null,
-    dispatch: toAdminDispatchSummary(dispatchesByDeal.get(deal.id), deal),
+    dispatch: toAdminDispatchSummary(dispatchesByDeal.get(deal.id), deal, env),
+    rescheduleRequest: toRescheduleSummary(reschedulesByDeal.get(deal.id)),
     ...paymentSummary(deal, paidTotals.get(deal.id)),
     payments: paymentsByDeal.get(deal.id) ?? [],
   }));
@@ -951,6 +955,35 @@ routes.post("/api/admin/deals/:dealId/pickup-date", async (c) => {
         pickupScheduledBy: actor.id,
         updatedAt: now,
       }).where(eq(deals.id, deal.id));
+
+      // Resolve any pending farmer reschedule request if the admin sets a new date directly.
+      const [pendingReq] = await tx
+        .select()
+        .from(pickupRescheduleRequests)
+        .where(
+          and(
+            eq(pickupRescheduleRequests.dealId, deal.id),
+            eq(pickupRescheduleRequests.status, "pending"),
+          ),
+        )
+        .limit(1);
+      if (pendingReq) {
+        await tx
+          .update(pickupRescheduleRequests)
+          .set({
+            status: "approved",
+            approvedPickupDate: parsed.data.pickupScheduledOn,
+            adminNote:
+              parsed.data.pickupScheduledOn === pendingReq.requestedPickupDate
+                ? null
+                : "Pickup date updated by admin.",
+            decidedBy: actor.id,
+            decidedAt: now,
+            updatedAt: now,
+          })
+          .where(eq(pickupRescheduleRequests.id, pendingReq.id));
+      }
+
       await tx.insert(offerEvents).values({
         offerId: deal.offerId,
         eventType: deal.pickupScheduledOn ? "pickup_date_updated" : "pickup_date_scheduled",
@@ -1031,6 +1064,15 @@ routes.post("/api/admin/deals/:dealId/collection", async (c) => {
         .update(dealDispatches)
         .set({ status: "completed", endedAt: now, updatedAt: now })
         .where(and(eq(dealDispatches.dealId, deal.id), eq(dealDispatches.status, "active")));
+      await tx
+        .update(pickupRescheduleRequests)
+        .set({ status: "cancelled", decidedBy: actor.id, decidedAt: now, updatedAt: now })
+        .where(
+          and(
+            eq(pickupRescheduleRequests.dealId, deal.id),
+            eq(pickupRescheduleRequests.status, "pending"),
+          ),
+        );
       await tx.insert(offerEvents).values({
         offerId: deal.offerId,
         eventType: deal.collectedOn ? "pickup_collection_updated" : "pickup_collected",
@@ -1401,6 +1443,15 @@ routes.post("/api/admin/deals/:dealId/cancel", async (c) => {
           updatedAt: now,
         })
         .where(and(eq(dealDispatches.dealId, deal.id), eq(dealDispatches.status, "active")));
+      await tx
+        .update(pickupRescheduleRequests)
+        .set({ status: "cancelled", decidedBy: actor.id, decidedAt: now, updatedAt: now })
+        .where(
+          and(
+            eq(pickupRescheduleRequests.dealId, deal.id),
+            eq(pickupRescheduleRequests.status, "pending"),
+          ),
+        );
 
       await tx.insert(offerEvents).values({
         offerId: deal.offerId,
@@ -1434,6 +1485,202 @@ routes.post("/api/admin/deals/:dealId/cancel", async (c) => {
       );
     }
     return c.json({ status: "cancelled" as const });
+  });
+});
+
+const approveRescheduleSchema = z.object({
+  approvedPickupDate: calendarDateQuery.optional(),
+  adminNote: z
+    .string()
+    .trim()
+    .max(500, "Keep the note under 500 characters.")
+    .optional()
+    .nullable()
+    .transform((value) => (value ? value : null)),
+});
+
+const declineRescheduleSchema = z.object({
+  adminNote: z
+    .string()
+    .trim()
+    .max(500, "Keep the note under 500 characters.")
+    .optional()
+    .nullable()
+    .transform((value) => (value ? value : null)),
+});
+
+routes.post("/api/admin/deals/:dealId/reschedule-request/approve", async (c) => {
+  const dealId = z.string().uuid().safeParse(c.req.param("dealId"));
+  if (!dealId.success) return c.json({ error: "Invalid deal ID." }, 400);
+  const json = await readJson(c);
+  if (!json.ok) return c.json({ error: "Request body must be valid JSON." }, 400);
+  const parsed = approveRescheduleSchema.safeParse(json.body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message ?? "Invalid approval details." }, 400);
+  }
+  const today = getBusinessDate();
+  if (parsed.data.approvedPickupDate && parsed.data.approvedPickupDate < today) {
+    return c.json({ error: "The approved pickup date cannot be in the past." }, 400);
+  }
+
+  return withVerifiedActor(c, ["admin"], async (db, actor) => {
+    const result = await db.transaction(async (tx) => {
+      const [deal] = await tx
+        .select({
+          id: deals.id,
+          offerId: deals.offerId,
+          status: deals.status,
+          pickupScheduledOn: deals.pickupScheduledOn,
+          collectedOn: deals.collectedOn,
+        })
+        .from(deals)
+        .where(eq(deals.id, dealId.data))
+        .for("update");
+      if (!deal) return { kind: "missing" as const };
+      if (deal.status !== "open" || deal.collectedOn) return { kind: "closed" as const };
+
+      const [pending] = await tx
+        .select()
+        .from(pickupRescheduleRequests)
+        .where(
+          and(
+            eq(pickupRescheduleRequests.dealId, deal.id),
+            eq(pickupRescheduleRequests.status, "pending"),
+          ),
+        )
+        .limit(1);
+      if (!pending) return { kind: "no_pending" as const };
+
+      const nextDate = parsed.data.approvedPickupDate ?? pending.requestedPickupDate;
+      if (nextDate < today) return { kind: "past_date" as const };
+
+      const now = new Date();
+      await tx
+        .update(deals)
+        .set({
+          pickupScheduledOn: nextDate,
+          pickupScheduledAt: now,
+          pickupScheduledBy: actor.id,
+          updatedAt: now,
+        })
+        .where(eq(deals.id, deal.id));
+
+      const [updated] = await tx
+        .update(pickupRescheduleRequests)
+        .set({
+          status: "approved",
+          approvedPickupDate: nextDate,
+          adminNote: parsed.data.adminNote ?? null,
+          decidedBy: actor.id,
+          decidedAt: now,
+          updatedAt: now,
+        })
+        .where(eq(pickupRescheduleRequests.id, pending.id))
+        .returning();
+
+      const [activeDispatch] = await tx
+        .select({ id: dealDispatches.id, driverName: dealDispatches.driverName })
+        .from(dealDispatches)
+        .where(and(eq(dealDispatches.dealId, deal.id), eq(dealDispatches.status, "active")))
+        .limit(1);
+
+      await tx.insert(offerEvents).values({
+        offerId: deal.offerId,
+        eventType: "pickup_reschedule_approved",
+        oldValues: { pickupScheduledOn: deal.pickupScheduledOn },
+        newValues: {
+          requestId: updated.id,
+          pickupScheduledOn: nextDate,
+          requestedPickupDate: pending.requestedPickupDate,
+        },
+        reason: parsed.data.adminNote ?? null,
+        actorType: "admin",
+        actorId: actor.id,
+      });
+
+      return {
+        kind: "approved" as const,
+        pickupScheduledOn: nextDate,
+        rescheduleRequest: toRescheduleSummary(updated)!,
+        activeDriverName: activeDispatch?.driverName ?? null,
+      };
+    });
+
+    if (result.kind === "missing") return c.json({ error: "Deal not found." }, 404);
+    if (result.kind === "closed") {
+      return c.json({ error: "This deal is already collected or closed." }, 409);
+    }
+    if (result.kind === "no_pending") {
+      return c.json({ error: "No pending reschedule request exists for this deal." }, 404);
+    }
+    if (result.kind === "past_date") {
+      return c.json({ error: "The requested date is now in the past. Choose today or a future date." }, 400);
+    }
+    return c.json({
+      pickupScheduledOn: result.pickupScheduledOn,
+      rescheduleRequest: result.rescheduleRequest,
+      activeDriverName: result.activeDriverName,
+    });
+  });
+});
+
+routes.post("/api/admin/deals/:dealId/reschedule-request/decline", async (c) => {
+  const dealId = z.string().uuid().safeParse(c.req.param("dealId"));
+  if (!dealId.success) return c.json({ error: "Invalid deal ID." }, 400);
+  const json = await readJson(c);
+  if (!json.ok) return c.json({ error: "Request body must be valid JSON." }, 400);
+  const parsed = declineRescheduleSchema.safeParse(json.body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message ?? "Invalid decline details." }, 400);
+  }
+
+  return withVerifiedActor(c, ["admin"], async (db, actor) => {
+    const result = await db.transaction(async (tx) => {
+      const [deal] = await tx
+        .select({ id: deals.id, offerId: deals.offerId, pickupScheduledOn: deals.pickupScheduledOn })
+        .from(deals)
+        .where(eq(deals.id, dealId.data))
+        .for("update");
+      if (!deal) return { kind: "missing" as const };
+
+      const now = new Date();
+      const [updated] = await tx
+        .update(pickupRescheduleRequests)
+        .set({
+          status: "declined",
+          adminNote: parsed.data.adminNote ?? null,
+          decidedBy: actor.id,
+          decidedAt: now,
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(pickupRescheduleRequests.dealId, deal.id),
+            eq(pickupRescheduleRequests.status, "pending"),
+          ),
+        )
+        .returning();
+
+      if (!updated) return { kind: "no_pending" as const };
+
+      await tx.insert(offerEvents).values({
+        offerId: deal.offerId,
+        eventType: "pickup_reschedule_declined",
+        oldValues: { requestedPickupDate: updated.requestedPickupDate },
+        newValues: { pickupScheduledOn: deal.pickupScheduledOn },
+        reason: parsed.data.adminNote ?? null,
+        actorType: "admin",
+        actorId: actor.id,
+      });
+
+      return { kind: "declined" as const, rescheduleRequest: toRescheduleSummary(updated)! };
+    });
+
+    if (result.kind === "missing") return c.json({ error: "Deal not found." }, 404);
+    if (result.kind === "no_pending") {
+      return c.json({ error: "No pending reschedule request exists for this deal." }, 404);
+    }
+    return c.json({ rescheduleRequest: result.rescheduleRequest });
   });
 });
 
@@ -1682,10 +1929,11 @@ routes.get("/api/admin/dispatch", async (c) => {
       )
       .limit(200);
 
-    const dispatchesByDeal = await activeDispatchesByDeal(
-      db,
-      rows.map((row) => row.id),
-    );
+    const dealIds = rows.map((row) => row.id);
+    const [dispatchesByDeal, reschedulesByDeal] = await Promise.all([
+      activeDispatchesByDeal(db, dealIds),
+      latestRescheduleRequestsByDeal(db, dealIds),
+    ]);
 
     const stops = rows.map(({ farmerImage, ...row }) => ({
       ...row,
@@ -1693,7 +1941,8 @@ routes.get("/api/admin/dispatch", async (c) => {
       quantityQuintals: kilogramsToQuintals(row.quantityKg),
       isOverdue: Boolean(row.pickupScheduledOn && row.pickupScheduledOn < businessDate),
       isToday: row.pickupScheduledOn === businessDate,
-      dispatch: toAdminDispatchSummary(dispatchesByDeal.get(row.id), row),
+      dispatch: toAdminDispatchSummary(dispatchesByDeal.get(row.id), row, c.env),
+      rescheduleRequest: toRescheduleSummary(reschedulesByDeal.get(row.id)),
     }));
 
     return c.json({

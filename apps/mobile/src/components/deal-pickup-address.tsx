@@ -11,6 +11,7 @@ import {
   type AddressFieldErrors,
 } from "@/components/address-fields";
 import { AddressPicker, NEW_ADDRESS } from "@/components/address-picker";
+import { DealReschedule } from "@/components/deal-reschedule";
 import { FieldError, hasErrors } from "@/components/form-errors";
 import { AppBottomSheet } from "@/components/ui/bottom-sheet";
 import { Button } from "@/components/ui/button";
@@ -157,31 +158,40 @@ export function DealPickupAddress({ deal }: { deal: FarmerDeal }) {
 
   const usingNewAddress = chosenAddressId === NEW_ADDRESS;
 
+  const showDate = Boolean(deal.pickupScheduledOn && !deal.collectedOn);
+  const addressHeader = (
+    <View style={styles.header}>
+      <ThemedText type="label" themeColor="textSecondary">
+        {showDate ? "PICKUP ADDRESS" : "PICKUP"}
+      </ThemedText>
+      {editable && deal.pickupLocation ? (
+        <Pressable
+          accessibilityRole="button"
+          hitSlop={10}
+          disabled={addressResult.isLoading}
+          onPress={startChanging}
+        >
+          <ThemedText type="smallBold" style={{ color: theme.accent }}>
+            Change
+          </ThemedText>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+
   return (
     <View style={styles.wrap}>
-      <View style={styles.header}>
-        <ThemedText type="label" themeColor="textSecondary">
-          {deal.pickupScheduledOn && !deal.collectedOn ? "PICKUP ON" : "PICKUP"}
-        </ThemedText>
-        {editable && deal.pickupLocation ? (
-          <Pressable
-            accessibilityRole="button"
-            hitSlop={10}
-            disabled={addressResult.isLoading}
-            onPress={startChanging}
-          >
-            <ThemedText type="smallBold" style={{ color: theme.accent }}>
-              Change
-            </ThemedText>
-          </Pressable>
-        ) : null}
-      </View>
-
-      {deal.pickupScheduledOn && !deal.collectedOn ? (
-        <ThemedText type="smallBold">
-          {formatDateInWords(deal.pickupScheduledOn)}
-        </ThemedText>
+      {showDate ? (
+        <>
+          <ThemedText type="label" themeColor="textSecondary">
+            PICKUP ON
+          </ThemedText>
+          <ThemedText type="smallBold">{formatDateInWords(deal.pickupScheduledOn!)}</ThemedText>
+          <DealReschedule deal={deal} />
+        </>
       ) : null}
+
+      {addressHeader}
 
       <ThemedText type="small" themeColor={deal.pickupLocation ? "text" : "textSecondary"}>
         {deal.pickupLocation ?? "Add a pickup address so we can schedule the driver."}

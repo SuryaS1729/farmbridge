@@ -29,6 +29,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { apiRequest, getErrorMessage } from '@/lib/api'
+import type { PickupRescheduleRequest } from '@/lib/deals'
 import {
   driversQueryOptions,
   resolvePreviewMapsLink,
@@ -62,6 +63,7 @@ type DispatchStop = {
   isOverdue: boolean
   isToday: boolean
   dispatch: ActiveDispatchSummary | null
+  rescheduleRequest: PickupRescheduleRequest | null
 }
 
 type DispatchResponse = {
@@ -461,6 +463,14 @@ export function DispatchPage() {
                                     {stop.isOverdue ? (
                                       <Badge variant="destructive">Overdue</Badge>
                                     ) : null}
+                                    {stop.rescheduleRequest?.status === 'pending' ? (
+                                      <Badge
+                                        variant="outline"
+                                        className="border-amber-500/50 text-amber-700 dark:text-amber-300"
+                                      >
+                                        Reschedule → {formatDateForIndia(stop.rescheduleRequest.requestedPickupDate)}
+                                      </Badge>
+                                    ) : null}
                                   </div>
                                   {stop.farmerPhoneNumber ? (
                                     <a
@@ -509,7 +519,11 @@ export function DispatchPage() {
                                     <TruckIcon className="size-3.5 text-primary" aria-hidden />
                                     {stop.dispatch.driverName}
                                   </span>
-                                  {stop.dispatch.isStale ? (
+                                  {stop.dispatch.driverReport ? (
+                                    <Badge className="w-fit text-[10px] tabular-nums">
+                                      Reported {stop.dispatch.driverReport.weightQuintals} qtl
+                                    </Badge>
+                                  ) : stop.dispatch.isStale ? (
                                     <Badge variant="destructive" className="w-fit text-[10px]">
                                       Update needed
                                     </Badge>

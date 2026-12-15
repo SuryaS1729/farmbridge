@@ -41,7 +41,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
-import { apiRequest, getErrorMessage } from '@/lib/api'
+import { apiRequest, getErrorMessage, resolveMediaUrl } from '@/lib/api'
 import {
   dealDetailQueryOptions,
   stageLabels,
@@ -492,6 +492,158 @@ function PickupStep({
   )
 }
 
+function RescheduleRequestCard({
+  deal,
+  onResolved,
+}: {
+  deal: AdminDeal
+  onResolved: (message: string) => void
+}) {
+  const req = deal.rescheduleRequest
+  const [approvedDate, setApprovedDate] = useState(
+    req ? formatDateForIndia(req.requestedPickupDate) : '',
+  )
+  const [adminNote, setAdminNote] = useState('')
+  const [error, setError] = useState<string | null>(null)
+
+  const approveMutation = useMutation({
+    mutationFn: (body: { approvedPickupDate?: string; adminNote?: string | null }) =>
+      apiRequest<{ pickupScheduledOn: string; activeDriverName: string | null }>(
+        `/api/admin/deals/${deal.id}/reschedule-request/approve`,
+        { method: 'POST', body },
+      ),
+    onSuccess: () => invalidateQueries(queryKeys.deals, queryKeys.farmers, queryKeys.dispatchAll),
+  })
+
+  const declineMutation = useMutation({
+    mutationFn: (body: { adminNote?: string | null }) =>
+      apiRequest(`/api/admin/deals/${deal.id}/reschedule-request/decline`, {
+        method: 'POST',
+        body,
+      }),
+    onSuccess: () => invalidateQueries(queryKeys.deals, queryKeys.farmers, queryKeys.dispatchAll),
+  })
+
+  if (!req || req.status !== 'pending' || deal.status !== 'open' || deal.collectedOn) return null
+
+  const busy = approveMutation.isPending || declineMutation.isPending
+
+  async function approve() {
+    const iso = indianDateToIso(approvedDate.trim())
+    if (!iso) {
+      setError('Pick a valid pickup date to approve.')
+      return
+    }
+    setError(null)
+    try {
+      const res = await approveMutation.mutateAsync({
+        approvedPickupDate: iso,
+        adminNote: adminNote.trim() || null,
+      })
+      const formatted = formatDateForIndia(res.pickupScheduledOn)
+      toastSuccess(`Pickup rescheduled to ${formatted}.`)
+      onResolved(
+        res.activeDriverName
+          ? `Pickup moved to ${formatted}. Driver ${res.activeDriverName} still has the old date — send updated details below.`
+          : `Pickup moved to ${formatted}. The farmer can see the new date.`,
+      )
+    } catch (requestError) {
+      setError(getErrorMessage(requestError))
+    }
+  }
+
+  async function decline() {
+    setError(null)
+    try {
+      await declineMutation.mutateAsync({ adminNote: adminNote.trim() || null })
+      toastSuccess('Reschedule request declined. Original pickup date kept.')
+      onResolved(
+        `Reschedule request declined. Pickup stays on ${formatDateForIndia(req!.currentPickupDate)}.`,
+      )
+    } catch (requestError) {
+      setError(getErrorMessage(requestError))
+    }
+  }
+
+  return (
+    <div className="grid gap-3 border border-amber-500/40 bg-amber-500/5 p-4">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="grid gap-0.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <CalendarBlankIcon className="size-4 text-amber-600 dark:text-amber-400" aria-hidden />
+            <span className="text-sm font-medium">Farmer requested a reschedule</span>
+          </div>
+          <p className="text-xs text-muted-foreground tabular-nums">
+            {formatDateForIndia(req.currentPickupDate)} →{' '}
+            <strong className="text-foreground">{formatDateForIndia(req.requestedPickupDate)}</strong>
+            {' · '}Requested {formatSubmittedAt(req.requestedAt)}
+          </p>
+        </div>
+        <Badge variant="outline" className="border-amber-500/50 text-amber-700 dark:text-amber-300">
+          Pending approval
+        </Badge>
+      </div>
+
+      {req.reason ? (
+        <p className="border bg-background px-3 py-2 text-xs">
+          <strong className="text-foreground">Farmer’s reason:</strong>{' '}
+          <span className="text-muted-foreground">{req.reason}</span>
+        </p>
+      ) : null}
+
+      {deal.dispatch ? (
+        <Alert>
+          <WarningCircleIcon aria-hidden />
+          <AlertDescription>
+            Driver <strong>{deal.dispatch.driverName}</strong> ({formatPhone(deal.dispatch.driverPhoneNumber)}) was already dispatched for {formatDateForIndia(req.currentPickupDate)}. Approving will mark their dispatch as needing an update.
+          </AlertDescription>
+        </Alert>
+      ) : null}
+
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid gap-1.5">
+          <Label htmlFor={`reschedule-approve-date-${deal.id}`}>Date to approve</Label>
+          <DatePicker
+            id={`reschedule-approve-date-${deal.id}`}
+            placeholder="Pick date"
+            value={approvedDate}
+            onChange={setApprovedDate}
+          />
+        </div>
+        <div className="grid gap-1.5">
+          <Label htmlFor={`reschedule-admin-note-${deal.id}`}>
+            Note for farmer <span className="text-muted-foreground">(optional)</span>
+          </Label>
+          <Input
+            id={`reschedule-admin-note-${deal.id}`}
+            maxLength={500}
+            placeholder="e.g. Approved, or why declined"
+            value={adminNote}
+            onChange={(e) => setAdminNote(e.target.value)}
+          />
+        </div>
+      </div>
+
+      {error ? (
+        <p className="text-xs text-destructive" role="alert">
+          {error}
+        </p>
+      ) : null}
+
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="button" size="sm" disabled={busy} onClick={() => void approve()}>
+          {approveMutation.isPending
+            ? 'Approving…'
+            : `Approve ${approvedDate.trim() || formatDateForIndia(req.requestedPickupDate)}`}
+        </Button>
+        <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void decline()}>
+          {declineMutation.isPending ? 'Declining…' : 'Decline & keep date'}
+        </Button>
+      </div>
+    </div>
+  )
+}
+
 function DriverDispatchCard({
   deal,
   businessDate,
@@ -570,7 +722,21 @@ function DriverDispatchCard({
                 {dispatch.vehicleNumber}
               </Badge>
             ) : null}
-            {dispatch.isStale ? (
+            {dispatch.otpLocked ? (
+        <Alert variant="destructive">
+          <WarningCircleIcon aria-hidden />
+          <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+            <span>
+              {dispatch.driverName} entered the wrong farmer pickup code 5 times. Resend details to issue a new pickup code, or record collection directly below.
+            </span>
+            <Button type="button" size="xs" variant="outline" onClick={() => onOpenDispatch('resend')}>
+              Issue new code
+            </Button>
+          </AlertDescription>
+        </Alert>
+      ) : null}
+
+      {dispatch.isStale ? (
               <Badge variant="destructive">Update needed</Badge>
             ) : (
               <Badge variant="secondary">Dispatched</Badge>
@@ -600,6 +766,20 @@ function DriverDispatchCard({
         <p className="border bg-background px-2.5 py-1.5 text-xs text-muted-foreground">
           <strong className="text-foreground">Note:</strong> {dispatch.instructions}
         </p>
+      ) : null}
+
+      {dispatch.otpLocked ? (
+        <Alert variant="destructive">
+          <WarningCircleIcon aria-hidden />
+          <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+            <span>
+              {dispatch.driverName} entered the wrong farmer pickup code 5 times. Resend details to issue a new pickup code, or record collection directly below.
+            </span>
+            <Button type="button" size="xs" variant="outline" onClick={() => onOpenDispatch('resend')}>
+              Issue new code
+            </Button>
+          </AlertDescription>
+        </Alert>
       ) : null}
 
       {dispatch.isStale ? (
@@ -685,9 +865,14 @@ function CollectionStep({
   onSaved: (message: string) => void
   onOpenDispatch: (mode: 'dispatch' | 'resend') => void
 }) {
+  const driverReport = !deal.collectedOn ? (deal.dispatch?.driverReport ?? null) : null
   const initial = deal.collectedWeightKg
     ? startingWeight(deal.collectedWeightQuintals, deal.collectedWeightKg)
-    : { quantity: '', unit: 'quintal' as Unit }
+    : driverReport
+      ? driverReport.unit === 'kg'
+        ? { quantity: formatPrice(driverReport.weightKg), unit: 'kg' as Unit }
+        : startingWeight(driverReport.weightQuintals, driverReport.weightKg)
+      : { quantity: '', unit: 'quintal' as Unit }
 
   const [collectedOn, setCollectedOn] = useState(
     formatDateForIndia(deal.collectedOn ?? businessDate),
@@ -702,8 +887,21 @@ function CollectionStep({
   const mutation = useMutation({
     mutationFn: (body: { collectedOn: string; quantity: string; quantityUnit: Unit }) =>
       apiRequest(`/api/admin/deals/${deal.id}/collection`, { method: 'POST', body }),
-    onSuccess: () => invalidateQueries(queryKeys.deals, queryKeys.farmers),
+    onSuccess: () => invalidateQueries(queryKeys.deals, queryKeys.farmers, queryKeys.dispatchAll),
   })
+
+  async function saveWeight(isoDate: string, nextQuantity: string, nextUnit: Unit) {
+    setError(null)
+    try {
+      await mutation.mutateAsync({ collectedOn: isoDate, quantity: nextQuantity, quantityUnit: nextUnit })
+      toastSuccess(`Collection from ${farmerLabel(deal)} saved.`)
+      onSaved(
+        'Collection recorded at the farm. Inspect the lot below once the truck arrives at the godown — or close for now.',
+      )
+    } catch (requestError) {
+      setError(getErrorMessage(requestError))
+    }
+  }
 
   async function submit() {
     const iso = indianDateToIso(collectedOn.trim())
@@ -716,17 +914,10 @@ function CollectionStep({
       setError('Enter the collected weight.')
       return
     }
-    setError(null)
-    try {
-      await mutation.mutateAsync({ collectedOn: iso, quantity: trimmed, quantityUnit })
-      toastSuccess(`Collection from ${farmerLabel(deal)} saved.`)
-      onSaved(
-        'Collection recorded at the farm. Inspect the lot below once the truck arrives at the godown — or close for now.',
-      )
-    } catch (requestError) {
-      setError(getErrorMessage(requestError))
-    }
+    await saveWeight(iso, trimmed, quantityUnit)
   }
+
+  const reportPhotoUrl = resolveMediaUrl(driverReport?.photoUrl)
 
   return (
     <div className="grid gap-4">
@@ -751,6 +942,68 @@ function CollectionStep({
       </div>
 
       <DriverDispatchCard deal={deal} businessDate={businessDate} onOpenDispatch={onOpenDispatch} />
+
+      {driverReport && !readOnly ? (
+        <div className="grid gap-3 border border-primary/35 bg-primary/5 p-3.5">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="grid gap-0.5 tabular-nums">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 text-sm font-medium">
+                  <CheckCircleIcon weight="fill" className="size-4 text-primary" aria-hidden />
+                  {deal.dispatch?.driverName ?? 'Driver'} reported {driverReport.weightQuintals} qtl
+                </span>
+                {driverReport.otpVerified ? (
+                  <Badge variant="secondary" className="text-[11px]">
+                    Farmer code verified
+                  </Badge>
+                ) : null}
+              </div>
+              <span className="text-xs text-muted-foreground">
+                {formatPrice(driverReport.weightKg)} kg · Reported {formatSubmittedAt(driverReport.reportedAt)} · Pre-filled below
+              </span>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              disabled={mutation.isPending}
+              onClick={() =>
+                void saveWeight(
+                  indianDateToIso(collectedOn.trim()) ?? businessDate,
+                  driverReport.unit === 'kg'
+                    ? formatPrice(driverReport.weightKg)
+                    : driverReport.weightQuintals,
+                  driverReport.unit,
+                )
+              }
+            >
+              {mutation.isPending ? 'Confirming…' : `Confirm ${driverReport.weightQuintals} qtl`}
+            </Button>
+          </div>
+          {driverReport.note ? (
+            <p className="text-xs text-muted-foreground">
+              <strong className="text-foreground">Driver note:</strong> {driverReport.note}
+            </p>
+          ) : null}
+          {reportPhotoUrl ? (
+            <a
+              href={reportPhotoUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="group flex w-fit items-center gap-2.5 border bg-background p-1.5 pr-3 text-xs"
+            >
+              <img
+                src={reportPhotoUrl}
+                alt="Driver uploaded scale photo"
+                className="h-14 w-20 rounded-xs object-cover"
+              />
+              <span className="inline-flex items-center gap-1 font-medium text-primary group-hover:underline">
+                View scale photo
+                <ArrowSquareOutIcon className="size-3" aria-hidden />
+              </span>
+            </a>
+          ) : null}
+        </div>
+      ) : null}
 
       {readOnly ? (
         <div className="grid gap-1 text-sm tabular-nums">
@@ -1883,6 +2136,13 @@ export function DealWorkspacePanel({
 
             {deal ? (
               <section className="grid gap-4">
+                {deal.rescheduleRequest?.status === 'pending' ? (
+                  <RescheduleRequestCard
+                    key={`reschedule-${deal.id}-${deal.rescheduleRequest.id}`}
+                    deal={deal}
+                    onResolved={(message) => setHandoffMessage(message)}
+                  />
+                ) : null}
                 {activeStep === 'location' ? (
                   <LocationStep deal={deal} businessDate={businessDate} />
                 ) : null}
@@ -1900,7 +2160,7 @@ export function DealWorkspacePanel({
                 ) : null}
                 {activeStep === 'collection' ? (
                   <CollectionStep
-                    key={`collection-${deal.id}-${deal.collectedOn ?? ''}-${deal.collectedWeightKg ?? ''}`}
+                    key={`collection-${deal.id}-${deal.collectedOn ?? ''}-${deal.collectedWeightKg ?? ''}-${deal.dispatch?.driverReport?.reportedAt ?? ''}`}
                     deal={deal}
                     businessDate={businessDate}
                     onSaved={handleStepSaved}

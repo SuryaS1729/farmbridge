@@ -33,8 +33,8 @@ export function formatDateForIndia(value: string) {
   return match ? `${match[3]}-${match[2]}-${match[1]}` : value;
 }
 
-/** "2026-12-15" as "15th December 2026". */
-export function formatDateInWords(value: string) {
+/** "2026-12-15" as "15th December 2026", or "15th December" without the year. */
+export function formatDateInWords(value: string, withYear = true) {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   if (!match) return value;
   const day = Number(match[3]);
@@ -46,7 +46,13 @@ export function formatDateInWords(value: string) {
   if (month < 1 || month > 12) return value;
   const suffix =
     day % 100 >= 11 && day % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][day % 10 > 3 ? 0 : day % 10];
-  return `${day}${suffix} ${months[month - 1]} ${match[1]}`;
+  return `${day}${suffix} ${months[month - 1]}${withYear ? ` ${match[1]}` : ""}`;
+}
+
+/** "2026-12-15" as "15-12-26". */
+export function formatDateShort(value: string) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  return match ? `${match[3]}-${match[2]}-${match[1].slice(2)}` : value;
 }
 
 /**
@@ -241,6 +247,22 @@ export function savePickupLocation(
     method: "POST",
     body,
   });
+}
+
+export type RequestRescheduleInput = RequestBody<"/api/deals/{dealId}/reschedule-request", "post">;
+
+export function requestPickupReschedule(dealId: string, input: RequestRescheduleInput) {
+  return request<Success<"/api/deals/{dealId}/reschedule-request", "post">>(
+    `/api/deals/${dealId}/reschedule-request`,
+    { method: "POST", body: input },
+  );
+}
+
+export function withdrawPickupReschedule(dealId: string) {
+  return request<Success<"/api/deals/{dealId}/reschedule-request", "delete">>(
+    `/api/deals/${dealId}/reschedule-request`,
+    { method: "DELETE" },
+  );
 }
 
 export type FarmerProfileInput = RequestBody<"/api/farmer/profile", "post">;

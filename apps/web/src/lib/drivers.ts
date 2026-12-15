@@ -17,6 +17,16 @@ export type Driver = {
   updatedAt: string
 }
 
+export type DriverPickupReport = {
+  weightKg: string
+  weightQuintals: string
+  unit: 'kg' | 'quintal'
+  note: string | null
+  photoUrl: string | null
+  reportedAt: string
+  otpVerified: boolean
+}
+
 export type ActiveDispatchSummary = {
   id: string
   batchId: string | null
@@ -29,6 +39,9 @@ export type ActiveDispatchSummary = {
   instructions: string | null
   dispatchedAt: string
   lastResentAt: string | null
+  slipTokenExpiresAt: string | null
+  otpLocked: boolean
+  driverReport: DriverPickupReport | null
   isStale: boolean
   staleReasons: Array<'pickup_date' | 'pickup_location' | 'maps_url'>
 }
@@ -52,6 +65,7 @@ export type DispatchStopPreview = {
 export type SingleDispatchResponse = {
   dispatch: ActiveDispatchSummary
   message: string
+  slipUrl: string
   whatsappUrl: string
   previousDriver: {
     driverName: string
@@ -62,6 +76,7 @@ export type SingleDispatchResponse = {
 export type ResendDispatchResponse = {
   dispatch: ActiveDispatchSummary
   message: string
+  slipUrl: string
   whatsappUrl: string
 }
 
@@ -71,6 +86,7 @@ export type BatchDispatchResponse = {
   totalQuantityQuintals: string
   capacityExceeded: boolean
   message: string
+  slipUrl: string
   whatsappUrl: string
   previousDrivers: Array<{
     dealId: string
@@ -188,6 +204,7 @@ export function previewDriverMessage(
     lines.push(`Address: ${stop.pickupLocation ?? 'Call farmer for directions'}`)
     if (maps) lines.push(`${maps.exact ? 'Maps' : 'Maps (approx)'}: ${maps.url}`)
     if (options.instructions?.trim()) lines.push('', `Note: ${options.instructions.trim()}`)
+    lines.push('', 'Pickup slip (call, navigate & mark picked up): [generated link]')
     if (options.adminPhoneNumber) lines.push('', `Admin contact: ${formatPhone(options.adminPhoneNumber)}`)
     return lines.join('\n')
   }
@@ -225,6 +242,7 @@ export function previewDriverMessage(
   }
 
   if (options.instructions?.trim()) lines.push(`Note: ${options.instructions.trim()}`)
+  lines.push('Pickup slip (call, navigate & mark stops picked up): [generated link]')
   if (options.adminPhoneNumber) lines.push(`Admin contact: ${formatPhone(options.adminPhoneNumber)}`)
   return lines.join('\n').trimEnd()
 }

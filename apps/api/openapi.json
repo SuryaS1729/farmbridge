@@ -323,6 +323,16 @@
               }
             ]
           },
+          "rescheduleRequest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PickupRescheduleRequest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "collectedOn": {
             "type": [
               "string",
@@ -443,6 +453,7 @@
           "pickupMapsUrl",
           "pickupScheduledOn",
           "dispatch",
+          "rescheduleRequest",
           "collectedOn",
           "collectedWeightKg",
           "collectedWeightQuintals",
@@ -495,15 +506,101 @@
             "type": "string",
             "format": "date-time",
             "example": "2026-12-06T04:30:00.000Z"
+          },
+          "handoffOtp": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "4-digit pickup code the farmer shares with the driver after weighing."
+          },
+          "handoffVerified": {
+            "type": "boolean",
+            "description": "True once the driver verified the pickup code on their pickup slip."
           }
         },
         "required": [
           "driverName",
           "driverPhoneNumber",
           "vehicleNumber",
-          "dispatchedAt"
+          "dispatchedAt",
+          "handoffOtp",
+          "handoffVerified"
         ],
         "description": "The driver currently assigned by the buying team to collect this deal."
+      },
+      "PickupRescheduleRequest": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "currentPickupDate": {
+            "type": "string",
+            "format": "date",
+            "example": "2026-12-06"
+          },
+          "requestedPickupDate": {
+            "type": "string",
+            "format": "date",
+            "example": "2026-12-06"
+          },
+          "approvedPickupDate": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "example": "2026-12-06"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "approved",
+              "declined",
+              "withdrawn",
+              "cancelled"
+            ]
+          },
+          "requestedAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-12-06T04:30:00.000Z"
+          },
+          "decidedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "example": "2026-12-06T04:30:00.000Z"
+          },
+          "adminNote": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "currentPickupDate",
+          "requestedPickupDate",
+          "approvedPickupDate",
+          "reason",
+          "status",
+          "requestedAt",
+          "decidedAt",
+          "adminNote"
+        ]
       },
       "PaymentStatus": {
         "type": "string",
@@ -1363,6 +1460,218 @@
           },
           "409": {
             "description": "The deal is closed or the cocoa has already been collected.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The request could not be completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/deals/{dealId}/reschedule-request": {
+      "post": {
+        "tags": [
+          "Offers"
+        ],
+        "summary": "Ask the buying team to move a scheduled pickup to another date",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "dealId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "requestedPickupDate": {
+                    "type": "string",
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                  },
+                  "reason": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 500
+                  }
+                },
+                "required": [
+                  "requestedPickupDate"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The reschedule request was submitted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "rescheduleRequest": {
+                      "$ref": "#/components/schemas/PickupRescheduleRequest"
+                    }
+                  },
+                  "required": [
+                    "rescheduleRequest"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid deal ID, past date, or same date as currently scheduled.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Phone number not verified, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Deal not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The deal is closed, collected, unscheduled, or already has a pending request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The request could not be completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Offers"
+        ],
+        "summary": "Withdraw a pending pickup reschedule request",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "dealId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The pending reschedule request was withdrawn.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "withdrawn": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "withdrawn"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid deal ID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Phone number not verified, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Deal or pending request not found.",
             "content": {
               "application/json": {
                 "schema": {

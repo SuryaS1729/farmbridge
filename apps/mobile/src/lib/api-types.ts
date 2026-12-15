@@ -320,6 +320,176 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/deals/{dealId}/reschedule-request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask the buying team to move a scheduled pickup to another date */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    dealId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        requestedPickupDate: string;
+                        reason?: string | null;
+                    };
+                };
+            };
+            responses: {
+                /** @description The reschedule request was submitted. */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            rescheduleRequest: components["schemas"]["PickupRescheduleRequest"];
+                        };
+                    };
+                };
+                /** @description Invalid deal ID, past date, or same date as currently scheduled. */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not signed in. */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Phone number not verified, or role not allowed. */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Deal not found. */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The deal is closed, collected, unscheduled, or already has a pending request. */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The request could not be completed. */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        /** Withdraw a pending pickup reschedule request */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    dealId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The pending reschedule request was withdrawn. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            withdrawn: boolean;
+                        };
+                    };
+                };
+                /** @description Invalid deal ID. */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not signed in. */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Phone number not verified, or role not allowed. */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Deal or pending request not found. */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The request could not be completed. */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/deals/{dealId}/bank-details": {
         parameters: {
             query?: never;
@@ -2349,6 +2519,7 @@ export interface components {
              */
             pickupScheduledOn: string | null;
             dispatch: components["schemas"]["FarmerDispatch"] | null;
+            rescheduleRequest: components["schemas"]["PickupRescheduleRequest"] | null;
             /**
              * Format: date
              * @example 2026-12-06
@@ -2396,6 +2567,43 @@ export interface components {
              * @example 2026-12-06T04:30:00.000Z
              */
             dispatchedAt: string;
+            /** @description 4-digit pickup code the farmer shares with the driver after weighing. */
+            handoffOtp: string | null;
+            /** @description True once the driver verified the pickup code on their pickup slip. */
+            handoffVerified: boolean;
+        };
+        PickupRescheduleRequest: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: date
+             * @example 2026-12-06
+             */
+            currentPickupDate: string;
+            /**
+             * Format: date
+             * @example 2026-12-06
+             */
+            requestedPickupDate: string;
+            /**
+             * Format: date
+             * @example 2026-12-06
+             */
+            approvedPickupDate: string | null;
+            reason: string | null;
+            /** @enum {string} */
+            status: "pending" | "approved" | "declined" | "withdrawn" | "cancelled";
+            /**
+             * Format: date-time
+             * @example 2026-12-06T04:30:00.000Z
+             */
+            requestedAt: string;
+            /**
+             * Format: date-time
+             * @example 2026-12-06T04:30:00.000Z
+             */
+            decidedAt: string | null;
+            adminNote: string | null;
         };
         /**
          * @description not_inspected until the buying team records the accepted weight; then unpaid, part_paid or paid.

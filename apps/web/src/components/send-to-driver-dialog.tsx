@@ -49,6 +49,7 @@ type DispatchCompletedState = {
   driverName: string
   driverPhoneNumber: string
   message: string
+  slipUrl: string
   whatsappUrl: string
   popupOpened: boolean
   copied: boolean
@@ -228,6 +229,7 @@ export function SendToDriverDialog({
           driverName: res.dispatch.driverName,
           driverPhoneNumber: res.dispatch.driverPhoneNumber,
           message: res.message,
+          slipUrl: res.slipUrl,
           whatsappUrl: res.whatsappUrl,
           popupOpened,
           copied,
@@ -306,6 +308,7 @@ export function SendToDriverDialog({
           driverName: res.dispatch.driverName,
           driverPhoneNumber: res.dispatch.driverPhoneNumber,
           message: res.message,
+          slipUrl: res.slipUrl,
           whatsappUrl: res.whatsappUrl,
           popupOpened,
           copied,
@@ -332,6 +335,7 @@ export function SendToDriverDialog({
           driverName: chosenName,
           driverPhoneNumber: chosenPhone,
           message: res.message,
+          slipUrl: res.slipUrl,
           whatsappUrl: res.whatsappUrl,
           popupOpened,
           copied,
@@ -394,9 +398,20 @@ export function SendToDriverDialog({
             ) : null}
 
             <div className="grid gap-1.5">
-              <span className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
-                Message for {completed.driverName} ({formatPhone(completed.driverPhoneNumber)})
-              </span>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
+                  Message for {completed.driverName} ({formatPhone(completed.driverPhoneNumber)})
+                </span>
+                <a
+                  href={completed.slipUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-primary underline-offset-4 hover:underline"
+                >
+                  Preview pickup slip
+                  <ArrowSquareOutIcon className="size-3" aria-hidden />
+                </a>
+              </div>
               <pre className="max-h-56 overflow-auto border bg-muted/35 p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap">
                 {completed.message}
               </pre>

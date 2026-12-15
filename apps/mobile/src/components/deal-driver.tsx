@@ -73,6 +73,47 @@ export function DealDriver({ deal }: { deal: FarmerDeal }) {
           </ThemedText>
         </Pressable>
       </View>
+
+      {driver.handoffVerified ? (
+        <View
+          style={[
+            styles.otpBox,
+            { backgroundColor: theme.accentCard, borderColor: theme.border },
+          ]}
+        >
+          <View style={styles.verifiedRow}>
+            <Icon name="check" size={16} color={theme.accent} />
+            <ThemedText type="smallBold" style={{ color: theme.accent }}>
+              Pickup code verified with {driver.driverName}
+            </ThemedText>
+          </View>
+          <ThemedText type="small" themeColor="textSecondary">
+            Waiting for the buying team to confirm your collected weight.
+          </ThemedText>
+        </View>
+      ) : driver.handoffOtp ? (
+        <View
+          style={[
+            styles.otpBox,
+            { backgroundColor: theme.backgroundSubtle, borderColor: theme.border },
+          ]}
+        >
+          <View style={styles.otpHeader}>
+            <ThemedText type="label" themeColor="textSecondary">
+              PICKUP CODE
+            </ThemedText>
+            <ThemedText
+              accessibilityLabel={`Pickup code ${driver.handoffOtp.split("").join(" ")}`}
+              style={[styles.otpDigits, { color: theme.text }]}
+            >
+              {driver.handoffOtp.split("").join(" ")}
+            </ThemedText>
+          </View>
+          <ThemedText type="small" themeColor="textSecondary">
+            Share this code with {driver.driverName} after weighing your cocoa.
+          </ThemedText>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -114,6 +155,31 @@ const styles = StyleSheet.create({
     borderRadius: Radius.control,
     paddingHorizontal: Space.three,
     paddingVertical: Space.two,
+  },
+  otpBox: {
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: Radius.control,
+    padding: Space.three,
+    gap: Space.one,
+  },
+  otpHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: Space.two,
+  },
+  otpDigits: {
+    fontFamily: Fonts?.mono,
+    fontSize: 22,
+    lineHeight: 28,
+    fontWeight: "700",
+    letterSpacing: 2,
+    fontVariant: ["tabular-nums"],
+  },
+  verifiedRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: Space.one + 2,
   },
   pressed: { opacity: 0.75 },
 });

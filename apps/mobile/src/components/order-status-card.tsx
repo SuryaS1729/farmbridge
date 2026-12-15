@@ -1,3 +1,4 @@
+import * as Linking from "expo-linking";
 import { router } from "expo-router";
 import { useState } from "react";
 import { Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
@@ -15,9 +16,14 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Icon } from "@/components/ui/icon";
 import { ThemedText } from "@/components/themed-text";
-import { Radius, Space } from "@/constants/theme";
+import { Fonts, Radius, Space } from "@/constants/theme";
 import { useTheme } from "@/hooks/use-theme";
-import { ORDER_STEPS, type OrderAction, type OrderStatus } from "@/lib/order-status";
+import {
+  ORDER_STEPS,
+  type OrderAction,
+  type OrderPickupHandoff,
+  type OrderStatus,
+} from "@/lib/order-status";
 
 /** Four short bars with their names under them: done in moss, now in leaf green, later in grey. */
 function OrderProgress({ step }: { step: number }) {
@@ -50,6 +56,101 @@ function OrderProgress({ step }: { step: number }) {
           </View>
         );
       })}
+    </View>
+  );
+}
+
+/** Compact pickup code & driver strip shown directly on the Home order card once a driver is dispatched. */
+function PickupHandoffStrip({ handoff }: { handoff: OrderPickupHandoff }) {
+  const theme = useTheme();
+
+  if (handoff.verified) {
+    return (
+      <View
+        style={[
+          styles.handoffBox,
+          { backgroundColor: theme.accentCard, borderColor: theme.border },
+        ]}
+      >
+        <View style={styles.handoffVerifiedRow}>
+          <Icon name="check" size={16} color={theme.accent} />
+          <ThemedText type="smallBold" style={{ color: theme.accent }}>
+            Pickup code verified with {handoff.driverName}
+          </ThemedText>
+        </View>
+        <ThemedText type="small" themeColor="textSecondary">
+          Waiting for the buying team to confirm your collected weight.
+        </ThemedText>
+      </View>
+    );
+  }
+
+  return (
+    <View
+      style={[
+        styles.handoffBox,
+        { backgroundColor: theme.accentCard, borderColor: theme.border },
+      ]}
+    >
+      {handoff.code ? (
+        <View style={styles.handoffCodeRow}>
+          <View style={styles.handoffCodeMeta}>
+            <ThemedText type="label" themeColor="textSecondary">
+              PICKUP CODE
+            </ThemedText>
+            <ThemedText type="small" themeColor="textSecondary">
+              Share with {handoff.driverName} after weighing
+            </ThemedText>
+          </View>
+          <View
+            style={[
+              styles.codeBadge,
+              { backgroundColor: theme.background, borderColor: theme.border },
+            ]}
+          >
+            <ThemedText
+              accessibilityLabel={`Pickup code ${handoff.code.split("").join(" ")}`}
+              style={[styles.codeDigits, { color: theme.text }]}
+            >
+              {handoff.code.split("").join(" ")}
+            </ThemedText>
+          </View>
+        </View>
+      ) : null}
+
+      <View
+        style={[
+          styles.handoffDriverRow,
+          handoff.code && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.border, paddingTop: Space.two },
+        ]}
+      >
+        <View style={styles.handoffDriverInfo}>
+          <Icon name="truck" size={16} color={theme.accent} />
+          <ThemedText type="smallBold" numberOfLines={1} style={styles.handoffDriverName}>
+            {handoff.driverName}
+            {handoff.vehicleNumber ? ` · ${handoff.vehicleNumber}` : ""}
+          </ThemedText>
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Call driver ${handoff.driverName}`}
+          hitSlop={8}
+          onPress={(event) => {
+            event.stopPropagation();
+            void Linking.openURL(`tel:${handoff.driverPhoneNumber}`);
+          }}
+          style={({ pressed }) => [
+            styles.callChip,
+            { backgroundColor: theme.background, borderColor: theme.accent },
+            pressed && styles.pressed,
+          ]}
+        >
+          <Icon name="phone" size={14} color={theme.accent} />
+          <ThemedText type="smallBold" style={{ color: theme.accent }}>
+            Call
+          </ThemedText>
+        </Pressable>
+      </View>
     </View>
   );
 }
@@ -139,11 +240,25 @@ export function OrderStatusCard({
                   {status.total.label}: {status.total.value}
                 </ThemedText>
               ) : null}
+              {status.datePill ? (
+                <View
+                  style={[
+                    styles.datePill,
+                    { backgroundColor: theme.backgroundSubtle, borderColor: theme.border },
+                  ]}
+                >
+                  <ThemedText type="small" themeColor="textSecondary">
+                    {status.datePill}
+                  </ThemedText>
+                </View>
+              ) : null}
             </View>
             {status.dealId ? <Icon name="chevronRight" color={theme.textSecondary} /> : null}
           </View>
 
           {status.step > 0 ? <OrderProgress step={status.step} /> : null}
+
+          {status.pickupHandoff ? <PickupHandoffStrip handoff={status.pickupHandoff} /> : null}
 
           {status.message ? <ThemedText themeColor="textSecondary">{status.message}</ThemedText> : null}
 
@@ -269,6 +384,60 @@ const styles = StyleSheet.create({
   bar: { height: 4, borderRadius: Radius.round },
   stepLabel: { letterSpacing: 0.4 },
   currentLabel: { fontWeight: "700" },
+  handoffBox: {
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: Radius.control,
+    padding: Space.three,
+    gap: Space.two + 2,
+  },
+  handoffCodeRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: Space.three,
+  },
+  handoffCodeMeta: { flex: 1, gap: 2 },
+  codeBadge: {
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: Radius.control,
+    paddingHorizontal: Space.three,
+    paddingVertical: Space.one + 2,
+  },
+  codeDigits: {
+    fontFamily: Fonts?.mono,
+    fontSize: 20,
+    lineHeight: 26,
+    fontWeight: "700",
+    letterSpacing: 1.5,
+    fontVariant: ["tabular-nums"],
+  },
+  handoffDriverRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: Space.two,
+  },
+  handoffDriverInfo: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: Space.one + 2,
+  },
+  handoffDriverName: { flexShrink: 1 },
+  callChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: Space.one,
+    borderWidth: 1,
+    borderRadius: Radius.round,
+    paddingHorizontal: Space.two + 2,
+    paddingVertical: Space.one,
+  },
+  handoffVerifiedRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: Space.one + 2,
+  },
   carousel: { gap: Space.three },
   // Runs edge to edge, so cards scroll in from the screen's side, not the page margin.
   carouselRow: { marginHorizontal: -Space.page },

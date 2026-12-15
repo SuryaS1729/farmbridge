@@ -7,9 +7,15 @@ import { apiRequest, getErrorMessage, setUnauthorizedHandler, type AdminSession 
 import { queryClient } from '@/lib/queries'
 import { bindSounds } from '@/lib/sound'
 import { LoginPage } from '@/pages/login'
+import { PickupSlipPage } from '@/pages/pickup-slip'
 import { router } from '@/router'
 
-function App() {
+function extractPickupSlipToken(pathname: string): string | null {
+  const match = /^\/p\/([^/]+)\/?$/.exec(pathname)
+  return match ? decodeURIComponent(match[1]!) : null
+}
+
+function AdminApp() {
   const [loading, setLoading] = useState(true)
   const [session, setSession] = useState<AdminSession>(null)
   const [sessionError, setSessionError] = useState<string | null>(null)
@@ -113,6 +119,18 @@ function App() {
       </AdminAuthContext.Provider>
     </ErrorBoundary>
   )
+}
+
+function App() {
+  const pickupSlipToken = extractPickupSlipToken(window.location.pathname)
+  if (pickupSlipToken) {
+    return (
+      <ErrorBoundary>
+        <PickupSlipPage token={pickupSlipToken} />
+      </ErrorBoundary>
+    )
+  }
+  return <AdminApp />
 }
 
 export default App

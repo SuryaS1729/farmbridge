@@ -59,6 +59,18 @@ export type PaymentSummary = {
   paymentStatus: 'not_inspected' | 'unpaid' | 'part_paid' | 'paid'
 }
 
+export type PickupRescheduleRequest = {
+  id: string
+  currentPickupDate: string
+  requestedPickupDate: string
+  approvedPickupDate: string | null
+  reason: string | null
+  status: 'pending' | 'approved' | 'declined' | 'withdrawn' | 'cancelled'
+  requestedAt: string
+  decidedAt: string | null
+  adminNote: string | null
+}
+
 export type AdminDeal = FarmerDetails & {
   id: string
   offeredPricePerKg: string
@@ -77,6 +89,7 @@ export type AdminDeal = FarmerDetails & {
   pickupMapsUrl: string | null
   pickupScheduledOn: string | null
   dispatch: ActiveDispatchSummary | null
+  rescheduleRequest: PickupRescheduleRequest | null
   collectedOn: string | null
   collectedWeightKg: string | null
   collectedWeightQuintals: string | null

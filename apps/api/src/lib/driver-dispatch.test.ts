@@ -2,9 +2,19 @@ import { describe, expect, it } from "vitest";
 
 import {
   buildMultiStopMessage,
+  buildPickupPhotoKey,
+  buildPickupSlipUrl,
   buildSingleStopMessage,
   buildWhatsAppUrl,
   computeDispatchStaleness,
+  computeSlipExpiry,
+  constantTimeEqual,
+  generateHandoffOtp,
+  generateSlipToken,
+  hashSlipToken,
+  isValidHandoffOtp,
+  isValidSlipTokenFormat,
+  parseMediaPickupPhotoParams,
   resolveMapsLink,
   type DriverStopInfo,
 } from "./driver-dispatch";
@@ -148,5 +158,57 @@ describe("dispatch staleness detection", () => {
         pickupScheduledOn: "2026-12-13",
       }),
     ).toEqual(["pickup_date", "pickup_location"]);
+  });
+});
+
+describe("pickup slip tokens, URLs, and photo keys", () => {
+  it("generates high-entropy URL-safe tokens with deterministic SHA-256 hashes", async () => {
+    const token = generateSlipToken();
+    expect(isValidSlipTokenFormat(token)).toBe(true);
+    expect(isValidSlipTokenFormat("short")).toBe(false);
+    expect(isValidSlipTokenFormat("bad token with spaces !!!!!!!!!!!!!!!!!!")).toBe(false);
+
+    const hashA = await hashSlipToken(token);
+    const hashB = await hashSlipToken(token);
+    expect(hashA).toBe(hashB);
+    expect(hashA).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it("includes the pickup slip link in single and multi-stop WhatsApp messages", () => {
+    const slipUrl = buildPickupSlipUrl("https://admin.farmbridge.in/", "a".repeat(43));
+    expect(slipUrl).toBe(`https://admin.farmbridge.in/p/${"a".repeat(43)}`);
+
+    const single = buildSingleStopMessage(sampleStop, { slipUrl });
+    expect(single).toContain(slipUrl);
+
+    const multi = buildMultiStopMessage([sampleStop, sampleStop], { slipUrl });
+    expect(multi).toContain(slipUrl);
+  });
+
+  it("computes expiry 72h after pickup date and validates R2 scale photo keys", () => {
+    const now = new Date("2026-12-12T06:00:00Z");
+    const expiry = computeSlipExpiry(["2026-12-15"], now);
+    expect(expiry.getTime()).toBeGreaterThan(Date.parse("2026-12-18T00:00:00Z"));
+
+    const dispatchId = "12345678-1234-4234-8234-1234567890ab";
+    const key = buildPickupPhotoKey(dispatchId, "jpg");
+    const filename = key.split("/").pop()!;
+    expect(parseMediaPickupPhotoParams(dispatchId, filename)).toBe(key);
+    expect(parseMediaPickupPhotoParams("../etc", filename)).toBeNull();
+    expect(parseMediaPickupPhotoParams(dispatchId, "bad.exe")).toBeNull();
+  });
+
+  it("generates valid 4-digit pickup handoff OTPs and checks equality safely", () => {
+    for (let i = 0; i < 20; i++) {
+      const otp = generateHandoffOtp();
+      expect(isValidHandoffOtp(otp)).toBe(true);
+      expect(Number(otp)).toBeGreaterThanOrEqual(1000);
+      expect(Number(otp)).toBeLessThanOrEqual(9999);
+    }
+    expect(isValidHandoffOtp("123")).toBe(false);
+    expect(isValidHandoffOtp("12345")).toBe(false);
+    expect(isValidHandoffOtp("abcd")).toBe(false);
+    expect(constantTimeEqual("4829", "4829")).toBe(true);
+    expect(constantTimeEqual("4829", "4828")).toBe(false);
   });
 });

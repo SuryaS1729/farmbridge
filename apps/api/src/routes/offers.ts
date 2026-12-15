@@ -12,9 +12,11 @@ import {
   farmerProfile,
   offerEvents,
   offers,
+  pickupRescheduleRequests,
 } from "../db/schema";
 import { activePaidPaise, paidTotalsByDeal, paymentSummary } from "../lib/deal-payments";
 import { activeDispatchesByDeal, toFarmerDispatchSummary } from "../lib/driver-dispatch";
+import { latestRescheduleRequestsByDeal, toRescheduleSummary } from "../lib/pickup-reschedule";
 import {
   type BankDetailsKey,
   createFarmerBankAccount,
@@ -146,10 +148,31 @@ const farmerDispatchSchema = z
     driverPhoneNumber: z.string(),
     vehicleNumber: z.string().nullable(),
     dispatchedAt: timestamp,
+    handoffOtp: z
+      .string()
+      .nullable()
+      .openapi({ description: "4-digit pickup code the farmer shares with the driver after weighing." }),
+    handoffVerified: z.boolean().openapi({
+      description: "True once the driver verified the pickup code on their pickup slip.",
+    }),
   })
   .openapi("FarmerDispatch", {
     description: "The driver currently assigned by the buying team to collect this deal.",
   });
+
+const pickupRescheduleRequestSchema = z
+  .object({
+    id: z.uuid(),
+    currentPickupDate: isoDate,
+    requestedPickupDate: isoDate,
+    approvedPickupDate: isoDate.nullable(),
+    reason: z.string().nullable(),
+    status: z.enum(["pending", "approved", "declined", "withdrawn", "cancelled"]),
+    requestedAt: timestamp,
+    decidedAt: timestamp.nullable(),
+    adminNote: z.string().nullable(),
+  })
+  .openapi("PickupRescheduleRequest");
 
 /** A quote in the farmer's list, with its deal's details once accepted. */
 const farmerOfferSchema = z
@@ -181,6 +204,7 @@ const farmerOfferSchema = z
     pickupMapsUrl: z.string().nullable(),
     pickupScheduledOn: isoDate.nullable(),
     dispatch: orNull(farmerDispatchSchema),
+    rescheduleRequest: orNull(pickupRescheduleRequestSchema),
     collectedOn: isoDate.nullable(),
     collectedWeightKg: decimalString.nullable(),
     collectedWeightQuintals: decimalString.nullable(),
@@ -315,7 +339,7 @@ routes.openapi(listMyOffersRoute, async (c) =>
         .limit(100);
 
       const dealIds = rows.flatMap((row) => (row.dealId ? [row.dealId] : []));
-      const [paidTotals, paymentRows, dispatchesByDeal] = await Promise.all([
+      const [paidTotals, paymentRows, dispatchesByDeal, reschedulesByDeal] = await Promise.all([
         paidTotalsByDeal(tx, dealIds),
         dealIds.length === 0
           ? Promise.resolve([])
@@ -332,6 +356,7 @@ routes.openapi(listMyOffersRoute, async (c) =>
               .where(and(inArray(dealPayments.dealId, dealIds), isNull(dealPayments.voidedAt)))
               .orderBy(desc(dealPayments.paidOn), desc(dealPayments.recordedAt)),
         activeDispatchesByDeal(tx, dealIds),
+        latestRescheduleRequestsByDeal(tx, dealIds),
       ]);
       const paymentsByDeal = new Map<string, Omit<(typeof paymentRows)[number], "dealId">[]>();
       for (const { dealId, ...payment } of paymentRows) {
@@ -355,6 +380,7 @@ routes.openapi(listMyOffersRoute, async (c) =>
         }) => ({
           ...offer,
           dispatch: offer.dealId ? toFarmerDispatchSummary(dispatchesByDeal.get(offer.dealId)) : null,
+          rescheduleRequest: offer.dealId ? toRescheduleSummary(reschedulesByDeal.get(offer.dealId)) : null,
           bankAccount:
             bankAccountId && bankAccountLabel && bankAccountLast4
               ? {
@@ -512,6 +538,214 @@ routes.openapi(
   });
   },
   validationHook({ message: "Enter a pickup location between 5 and 500 characters.", fields: false }),
+);
+
+// ---------- Deal pickup reschedule request ----------
+
+const calendarIsoDate = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a valid pickup date (YYYY-MM-DD).")
+  .refine((value) => {
+    const parsed = new Date(`${value}T00:00:00.000Z`);
+    return !Number.isNaN(parsed.valueOf()) && parsed.toISOString().slice(0, 10) === value;
+  }, "Choose a valid pickup date.");
+
+const requestRescheduleRoute = createRoute({
+  method: "post",
+  path: "/api/deals/{dealId}/reschedule-request",
+  tags: ["Offers"],
+  summary: "Ask the buying team to move a scheduled pickup to another date",
+  request: {
+    params: z.object({
+      dealId: z.uuid({ error: "Invalid deal ID." }).openapi({ param: { name: "dealId", in: "path" } }),
+    }),
+    body: jsonBody(
+      z.object({
+        requestedPickupDate: calendarIsoDate,
+        reason: z
+          .string()
+          .trim()
+          .max(500, "Keep the reason under 500 characters.")
+          .optional()
+          .nullable()
+          .transform((value) => (value ? value : null)),
+      }),
+    ),
+  },
+  responses: {
+    201: jsonResponse(
+      "The reschedule request was submitted.",
+      z.object({ rescheduleRequest: pickupRescheduleRequestSchema }),
+    ),
+    400: errorResponse("Invalid deal ID, past date, or same date as currently scheduled."),
+    404: errorResponse("Deal not found."),
+    409: errorResponse("The deal is closed, collected, unscheduled, or already has a pending request."),
+    ...verifiedActorErrors,
+  },
+});
+
+routes.openapi(
+  requestRescheduleRoute,
+  async (c) => {
+    const { dealId } = c.req.valid("param");
+    const { requestedPickupDate, reason } = c.req.valid("json");
+    const today = getBusinessDate();
+    if (requestedPickupDate < today) {
+      return c.json({ error: "Choose today or a later date for pickup." }, 400);
+    }
+
+    return withVerifiedActor(c, ["farmer"], async (db, actor) => {
+      try {
+        const result = await db.transaction(async (tx) => {
+          const [deal] = await tx
+            .select({
+              id: deals.id,
+              offerId: deals.offerId,
+              status: deals.status,
+              pickupScheduledOn: deals.pickupScheduledOn,
+              collectedOn: deals.collectedOn,
+            })
+            .from(deals)
+            .innerJoin(farmerProfile, eq(deals.farmerId, farmerProfile.id))
+            .where(and(eq(deals.id, dealId), eq(farmerProfile.authUserId, actor.id)))
+            .for("update", { of: deals });
+
+          if (!deal) return { kind: "missing" as const };
+          if (deal.status !== "open") return { kind: "closed" as const };
+          if (deal.collectedOn) return { kind: "collected" as const };
+          if (!deal.pickupScheduledOn) return { kind: "unscheduled" as const };
+          if (deal.pickupScheduledOn === requestedPickupDate) return { kind: "same_date" as const };
+
+          const [created] = await tx
+            .insert(pickupRescheduleRequests)
+            .values({
+              dealId: deal.id,
+              currentPickupDate: deal.pickupScheduledOn,
+              requestedPickupDate,
+              reason: reason ?? null,
+              status: "pending",
+              requestedBy: actor.id,
+            })
+            .returning();
+
+          await tx.insert(offerEvents).values({
+            offerId: deal.offerId,
+            eventType: "pickup_reschedule_requested",
+            oldValues: { pickupScheduledOn: deal.pickupScheduledOn },
+            newValues: {
+              requestId: created.id,
+              requestedPickupDate,
+            },
+            reason: reason ?? null,
+            actorType: "farmer",
+            actorId: actor.id,
+          });
+
+          return { kind: "created" as const, request: toRescheduleSummary(created)! };
+        });
+
+        if (result.kind === "missing") return c.json({ error: "Deal not found." }, 404);
+        if (result.kind === "closed") {
+          return c.json({ error: "Pickup rescheduling is only available for open deals." }, 409);
+        }
+        if (result.kind === "collected") {
+          return c.json({ error: "Your cocoa has already been collected." }, 409);
+        }
+        if (result.kind === "unscheduled") {
+          return c.json({ error: "A pickup date has not been set yet." }, 409);
+        }
+        if (result.kind === "same_date") {
+          return c.json({ error: "That is already your scheduled pickup date. Pick a different date." }, 400);
+        }
+        return c.json({ rescheduleRequest: result.request }, 201);
+      } catch (error) {
+        if (postgresCode(error) === "23505") {
+          return c.json(
+            { error: "You already have a pending reschedule request for this deal. Withdraw it first to pick a different date." },
+            409,
+          );
+        }
+        throw error;
+      }
+    });
+  },
+  validationHook({ fields: false }),
+);
+
+const withdrawRescheduleRoute = createRoute({
+  method: "delete",
+  path: "/api/deals/{dealId}/reschedule-request",
+  tags: ["Offers"],
+  summary: "Withdraw a pending pickup reschedule request",
+  request: {
+    params: z.object({
+      dealId: z.uuid({ error: "Invalid deal ID." }).openapi({ param: { name: "dealId", in: "path" } }),
+    }),
+  },
+  responses: {
+    200: jsonResponse("The pending reschedule request was withdrawn.", z.object({ withdrawn: z.boolean() })),
+    400: errorResponse("Invalid deal ID."),
+    404: errorResponse("Deal or pending request not found."),
+    ...verifiedActorErrors,
+  },
+});
+
+routes.openapi(
+  withdrawRescheduleRoute,
+  async (c) => {
+    const { dealId } = c.req.valid("param");
+
+    return withVerifiedActor(c, ["farmer"], async (db, actor) => {
+      const result = await db.transaction(async (tx) => {
+        const [deal] = await tx
+          .select({ id: deals.id, offerId: deals.offerId })
+          .from(deals)
+          .innerJoin(farmerProfile, eq(deals.farmerId, farmerProfile.id))
+          .where(and(eq(deals.id, dealId), eq(farmerProfile.authUserId, actor.id)))
+          .for("update", { of: deals });
+        if (!deal) return { kind: "missing" as const };
+
+        const now = new Date();
+        const [withdrawn] = await tx
+          .update(pickupRescheduleRequests)
+          .set({
+            status: "withdrawn",
+            decidedBy: actor.id,
+            decidedAt: now,
+            updatedAt: now,
+          })
+          .where(
+            and(
+              eq(pickupRescheduleRequests.dealId, deal.id),
+              eq(pickupRescheduleRequests.status, "pending"),
+            ),
+          )
+          .returning();
+
+        if (!withdrawn) return { kind: "no_pending" as const };
+
+        await tx.insert(offerEvents).values({
+          offerId: deal.offerId,
+          eventType: "pickup_reschedule_withdrawn",
+          oldValues: {
+            requestId: withdrawn.id,
+            requestedPickupDate: withdrawn.requestedPickupDate,
+          },
+          actorType: "farmer",
+          actorId: actor.id,
+        });
+
+        return { kind: "withdrawn" as const };
+      });
+
+      if (result.kind === "missing") return c.json({ error: "Deal not found." }, 404);
+      if (result.kind === "no_pending") {
+        return c.json({ error: "No pending reschedule request found for this deal." }, 404);
+      }
+      return c.json({ withdrawn: true }, 200);
+    });
+  },
+  validationHook({ fields: false }),
 );
 
 // ---------- Deal bank account ----------
