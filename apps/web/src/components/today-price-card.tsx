@@ -2,6 +2,7 @@ import { PencilSimpleIcon } from '@phosphor-icons/react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 
+import { PriceHistoryCard } from '@/components/price-history-card'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -13,8 +14,9 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import {
   InputGroup,
   InputGroupAddon,
@@ -204,40 +206,49 @@ function PriceEditor({
   return (
     <>
       <form
-        className="grid gap-5"
+        className="grid gap-4"
         onSubmit={reviewPrice}
         onKeyDown={(event) => {
           // Keys from the confirm dialog bubble here through the portal; Escape there only closes the dialog.
           if (event.key === 'Escape' && onCancel && !confirmingPrice) onCancel()
         }}
       >
-        <div className="grid gap-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <Label htmlFor="price" className="text-base">
+        <div className="grid gap-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Label htmlFor="price" className="text-sm font-medium">
               {today.price ? 'New base price' : 'Base price'}
             </Label>
-            <div className="flex gap-1" role="group" aria-label="Price unit" data-cuelume-emphasis="subtle">
+            <div
+              className="inline-flex items-center rounded-md border bg-muted/40 p-0.5"
+              role="group"
+              aria-label="Price unit"
+              data-cuelume-emphasis="subtle"
+            >
               {(['kg', 'quintal'] as const).map((unit) => (
-                <Button
+                <button
                   key={unit}
                   type="button"
-                  size="sm"
-                  variant={priceUnit === unit ? 'default' : 'outline'}
                   aria-pressed={priceUnit === unit}
                   data-cuelume-select=""
                   onClick={() => {
                     setPriceInput((current) => convertPriceInput(current, priceUnit, unit))
                     setPriceUnit(unit)
                   }}
+                  className={cn(
+                    'rounded-sm px-2.5 py-1 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
+                    priceUnit === unit
+                      ? 'bg-background text-foreground shadow-2xs'
+                      : 'text-muted-foreground hover:text-foreground',
+                  )}
                 >
                   {unit === 'quintal' ? 'Per quintal' : 'Per kg'}
-                </Button>
+                </button>
               ))}
             </div>
           </div>
-          <InputGroup className="h-16">
-            <InputGroupAddon className="pl-4">
-              <InputGroupText className="font-heading text-2xl">₹</InputGroupText>
+          <InputGroup className="h-12">
+            <InputGroupAddon className="pl-3.5">
+              <InputGroupText className="font-heading text-xl">₹</InputGroupText>
             </InputGroupAddon>
             <InputGroupInput
               id="price"
@@ -245,18 +256,18 @@ function PriceEditor({
               inputMode="decimal"
               autoComplete="off"
               autoFocus
-              className="h-full font-heading text-3xl tabular-nums md:text-3xl"
+              className="h-full font-heading text-2xl tabular-nums md:text-2xl"
               placeholder={priceUnit === 'kg' ? '250.00' : '25000.00'}
               value={priceInput}
               onChange={(event) => setPriceInput(event.target.value)}
               aria-invalid={error ? true : undefined}
               aria-describedby="price-help"
             />
-            <InputGroupAddon align="inline-end" className="pr-4">
-              <InputGroupText className="text-base">per {priceUnit}</InputGroupText>
+            <InputGroupAddon align="inline-end" className="pr-3.5">
+              <InputGroupText className="text-sm">per {priceUnit}</InputGroupText>
             </InputGroupAddon>
           </InputGroup>
-          <p id="price-help" className="text-muted-foreground tabular-nums" aria-live="polite">
+          <p id="price-help" className="text-xs text-muted-foreground tabular-nums" aria-live="polite">
             {converted && trimmed ? (
               <>
                 That’s <span className="font-medium text-foreground">₹{groupRupees(converted)} per {otherUnit}</span>.{' '}
@@ -268,18 +279,18 @@ function PriceEditor({
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-muted-foreground tabular-nums">
+          <p className="text-xs text-muted-foreground tabular-nums">
             {previous
               ? `Last published ₹${groupRupees(formatPrice(previous.basePricePerKg))} / kg on ${formatDateForIndia(previous.businessDate)}.`
               : 'Farmers see this per kg and can’t quote below it.'}
           </p>
           <div className="flex gap-2">
             {onCancel ? (
-              <Button type="button" size="lg" variant="outline" onClick={onCancel}>
+              <Button type="button" size="sm" variant="outline" onClick={onCancel}>
                 Cancel
               </Button>
             ) : null}
-            <Button type="submit" size="lg" className="px-5">
+            <Button type="submit" size="sm">
               Review price
             </Button>
           </div>
@@ -365,10 +376,16 @@ function PriceEditor({
 }
 
 /**
- * Today's Cocoa price, large, with the price edited in place.
+ * Today's Cocoa price, with in-place editing and optional embedded trend chart.
  * Nothing is sent until the confirm dialog. With no price published yet, the editor is open from the start.
  */
-export function TodayPriceCard({ today }: { today: TodayPrice }) {
+export function TodayPriceCard({
+  today,
+  includeHistory = false,
+}: {
+  today: TodayPrice
+  includeHistory?: boolean
+}) {
   const [editing, setEditing] = useState(false)
   const previous = usePreviousPrice(today)
   const price = today.price
@@ -376,32 +393,39 @@ export function TodayPriceCard({ today }: { today: TodayPrice }) {
 
   return (
     <Card className={cn('gap-5', price ? undefined : 'ring-2 ring-destructive/50')}>
-      <CardHeader className="flex flex-wrap items-start justify-between gap-4">
-        <div className="grid gap-1">
-          <CardTitle className="text-lg">Today’s Cocoa price</CardTitle>
-          <CardDescription className="tabular-nums">
-            {price
-              ? `Published for ${formatDateForIndia(today.businessDate)}. Farmers can’t quote below it.`
-              : `Not published for ${formatDateForIndia(today.businessDate)}. Farmers can’t submit quotes until you publish it.`}
-          </CardDescription>
+      <CardHeader>
+        <div className="flex flex-wrap items-center gap-2">
+          <CardTitle className="text-base">Today’s Cocoa price</CardTitle>
+          {!price ? <Badge variant="destructive">Not published</Badge> : null}
         </div>
+        <CardDescription className="tabular-nums">
+          {price
+            ? `Published for ${formatDateForIndia(today.businessDate)} · Farmers can’t quote below it.`
+            : `Not published for ${formatDateForIndia(today.businessDate)}. Farmers can’t submit quotes until you publish it.`}
+        </CardDescription>
         {price && !editing ? (
-          <Button size="lg" variant="outline" onClick={() => setEditing(true)}>
-            <PencilSimpleIcon aria-hidden />
-            Edit price
-          </Button>
+          <CardAction>
+            <Button size="sm" variant="outline" onClick={() => setEditing(true)}>
+              <PencilSimpleIcon data-icon="inline-start" aria-hidden />
+              Edit price
+            </Button>
+          </CardAction>
         ) : null}
       </CardHeader>
 
       {price ? (
-        <CardContent className="gap-1">
-          <p className="flex flex-wrap items-baseline gap-x-2 font-heading tabular-nums">
-            <span className="text-3xl text-muted-foreground">₹</span>
-            <span className="text-6xl leading-none">{groupRupees(formatPrice(price.basePricePerKg))}</span>
-            <span className="text-xl text-muted-foreground">/ kg</span>
+        <CardContent className="gap-1.5">
+          <p className="flex flex-wrap items-baseline gap-x-1.5 font-heading tabular-nums">
+            <span className="text-2xl text-muted-foreground">₹</span>
+            <span className="text-5xl leading-none font-semibold tracking-tight">
+              {groupRupees(formatPrice(price.basePricePerKg))}
+            </span>
+            <span className="text-base text-muted-foreground">/ kg</span>
           </p>
-          <p className="flex flex-wrap gap-x-4 text-base tabular-nums">
-            <span className="text-muted-foreground">₹{groupRupees(formatPrice(price.basePricePerQuintal))} / quintal</span>
+          <p className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-sm tabular-nums">
+            <span className="text-muted-foreground">
+              ₹{groupRupees(formatPrice(price.basePricePerQuintal))} / quintal
+            </span>
             {previous ? <ChangeSincePrevious current={price.basePricePerKg} previous={previous} /> : null}
           </p>
         </CardContent>
@@ -415,6 +439,12 @@ export function TodayPriceCard({ today }: { today: TodayPrice }) {
             onCancel={price ? () => setEditing(false) : null}
             onPublished={() => setEditing(false)}
           />
+        </CardContent>
+      ) : null}
+
+      {includeHistory ? (
+        <CardContent className="border-t pt-5">
+          <PriceHistoryCard embedded />
         </CardContent>
       ) : null}
     </Card>

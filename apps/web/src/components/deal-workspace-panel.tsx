@@ -722,21 +722,7 @@ function DriverDispatchCard({
                 {dispatch.vehicleNumber}
               </Badge>
             ) : null}
-            {dispatch.otpLocked ? (
-        <Alert variant="destructive">
-          <WarningCircleIcon aria-hidden />
-          <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
-            <span>
-              {dispatch.driverName} entered the wrong farmer pickup code 5 times. Resend details to issue a new pickup code, or record collection directly below.
-            </span>
-            <Button type="button" size="xs" variant="outline" onClick={() => onOpenDispatch('resend')}>
-              Issue new code
-            </Button>
-          </AlertDescription>
-        </Alert>
-      ) : null}
-
-      {dispatch.isStale ? (
+            {dispatch.isStale ? (
               <Badge variant="destructive">Update needed</Badge>
             ) : (
               <Badge variant="secondary">Dispatched</Badge>

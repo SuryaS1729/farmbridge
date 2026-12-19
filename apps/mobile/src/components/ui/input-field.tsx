@@ -15,6 +15,7 @@ export function InputField({
   placeholder,
   keyboardType,
   hint,
+  hintContent,
   error,
   fieldRef,
   accessory,
@@ -28,8 +29,10 @@ export function InputField({
   onChangeText: (value: string) => void;
   placeholder: string;
   keyboardType?: TextInputProps["keyboardType"];
-  /** One short line under the input. */
+  /** One short line under the input, also used as its accessibility hint. */
   hint?: string;
+  /** Custom view rendered under the input in place of the plain hint text. */
+  hintContent?: ReactNode;
   error?: string;
   /** Scroll target for the first error, from useScrollToField. */
   fieldRef?: (node: HostInstance | null) => void;
@@ -98,11 +101,12 @@ export function InputField({
           </View>
         ) : null}
       </View>
-      {hint ? (
-        <ThemedText type="small" themeColor="textSecondary">
-          {hint}
-        </ThemedText>
-      ) : null}
+      {hintContent ??
+        (hint ? (
+          <ThemedText type="small" themeColor="textSecondary">
+            {hint}
+          </ThemedText>
+        ) : null)}
       <FieldError message={error} />
     </View>
   );

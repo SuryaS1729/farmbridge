@@ -1,32 +1,14 @@
 import { CaretLeftIcon, CaretRightIcon, PhoneIcon, XIcon } from '@phosphor-icons/react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 
 import { DatePicker } from '@/components/date-picker'
 import { FarmerAvatar } from '@/components/farmer-avatar'
 import { farmerLabel } from '@/components/farmer-cell'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { apiRequest, getErrorMessage } from '@/lib/api'
@@ -44,7 +26,10 @@ import { invalidateQueries, queryKeys } from '@/lib/queries'
 import { cue } from '@/lib/sound'
 import { toastSuccess } from '@/lib/toast'
 import { useNow } from '@/lib/use-now'
+import { cn } from '@/lib/utils'
 import { DetailRow, formatPhone, StatusBadge } from '@/pages/farmer-detail'
+
+const HIGH_MOISTURE_THRESHOLD = 7.5
 
 // The farmer reads these in the app, so they are full sentences in plain words.
 const commonRejectReasons = [
@@ -66,6 +51,22 @@ function toggleReason(current: string, reason: string) {
   return next.replace(/ {2,}/g, ' ').trim()
 }
 
+function priceSpreadLabel(offered: string, base: string) {
+  const diff = Number(offered) - Number(base)
+  if (!Number.isFinite(diff)) return { text: `Base ₹${formatPrice(base)} / kg`, below: false }
+  if (Math.abs(diff) < 0.0001) return { text: `At base ₹${formatPrice(base)} / kg`, below: false }
+  const amount = formatPrice(Math.abs(diff).toFixed(4))
+  return diff > 0
+    ? { text: `+₹${amount} above base ₹${formatPrice(base)}`, below: false }
+    : { text: `−₹${amount} below base ₹${formatPrice(base)}`, below: true }
+}
+
+type InlineAction = {
+  kind: 'accept' | 'reject'
+  /** The exact terms being confirmed. Background refreshes must not change them under the admin. */
+  offer: AdminOffer
+}
+
 type QuoteReviewPanelProps = {
   /** The open quote, or undefined when the panel is closed. */
   quoteId: string | undefined
@@ -82,12 +83,10 @@ export function QuoteReviewPanel({ quoteId, offers, loading, onSelect }: QuoteRe
   const [lastSeen, setLastSeen] = useState<AdminOffer | null>(null)
   // A quote being decided leaves the list before the panel moves on; don't report it as missing.
   const [decidedId, setDecidedId] = useState<string | null>(null)
-  // The exact terms being confirmed. Background refreshes must not change them under the admin.
-  const [acceptingOffer, setAcceptingOffer] = useState<AdminOffer | null>(null)
+  const [action, setAction] = useState<InlineAction | null>(null)
   // DD-MM-YYYY, or '' to accept without a pickup date. Never prefilled: the farmer is told this
   // date straight away, so it must be one the admin picked.
   const [pickupDate, setPickupDate] = useState('')
-  const [rejectingOffer, setRejectingOffer] = useState<AdminOffer | null>(null)
   const [rejectReason, setRejectReason] = useState('')
   const [decisionError, setDecisionError] = useState<string | null>(null)
 
@@ -97,6 +96,7 @@ export function QuoteReviewPanel({ quoteId, offers, loading, onSelect }: QuoteRe
   // Keep the last quote on screen if it leaves the list mid-review, and while the panel slides out.
   const offer = found ?? (!quoteId || lastSeen?.id === quoteId ? lastSeen : null)
   const missing = Boolean(quoteId) && !loading && !found && decidedId !== quoteId
+  const activeAction = action && offer && action.offer.id === offer.id ? action : null
 
   // Each mutation stays pending until the on-screen data it affects has refetched, so the table
   // never shows the old row after "Saving…" clears. ['farmers'] also covers every farmer detail page.
@@ -123,6 +123,29 @@ export function QuoteReviewPanel({ quoteId, offers, loading, onSelect }: QuoteRe
 
   const deciding = acceptMutation.isPending || rejectMutation.isPending
 
+  // J / K keyboard stepping while viewing the quote overview (disabled while typing or confirming).
+  useEffect(() => {
+    if (!quoteId || activeAction || deciding) return
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.metaKey || event.ctrlKey || event.altKey) return
+      const target = event.target as HTMLElement | null
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
+        return
+      }
+      if (event.key === 'j' && index >= 0 && index < offers.length - 1) {
+        event.preventDefault()
+        cue('navigate', { emphasis: 'subtle', direction: 'forward' })
+        onSelect(offers[index + 1].id)
+      } else if (event.key === 'k' && index > 0) {
+        event.preventDefault()
+        cue('navigate', { emphasis: 'subtle', direction: 'back' })
+        onSelect(offers[index - 1].id)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [quoteId, activeAction, deciding, index, offers, onSelect])
+
   /** The next quote in the list with the same status, wrapping round to any skipped earlier. */
   function nextQuoteId(current: AdminOffer) {
     const position = offers.findIndex((item) => item.id === current.id)
@@ -143,7 +166,7 @@ export function QuoteReviewPanel({ quoteId, offers, loading, onSelect }: QuoteRe
         target,
         pickupScheduledOn,
       })
-      setAcceptingOffer(null)
+      setAction(null)
       onSelect(next)
       const followUp = pickupScheduledOn
         ? `Pickup set for ${formatDateForIndia(pickupScheduledOn)}.`
@@ -169,7 +192,7 @@ export function QuoteReviewPanel({ quoteId, offers, loading, onSelect }: QuoteRe
       setDecidedId(null)
       setDecisionError(getErrorMessage(requestError))
       // The offers list has refetched by now (onError waits for it). Show the latest terms in
-      // the dialog, so a quote the farmer just revised can be reviewed and accepted as it is now.
+      // the panel, so a quote the farmer just revised can be reviewed and accepted as it is now.
       // Other cached searches may hold older copies, so only ever move to a newer one.
       const latest = queryClient
         .getQueriesData<{ offers: AdminOffer[] }>({
@@ -178,7 +201,7 @@ export function QuoteReviewPanel({ quoteId, offers, loading, onSelect }: QuoteRe
         .flatMap(([, data]) => data?.offers ?? [])
         .filter((candidate) => candidate.id === target.id)
         .reduce((newest, candidate) => (candidate.updatedAt > newest.updatedAt ? candidate : newest), target)
-      setAcceptingOffer(latest)
+      setAction({ kind: 'accept', offer: latest })
       // The date was picked for the old terms, so have the admin pick again if the quote changed.
       if (latest !== target) setPickupDate('')
     }
@@ -195,7 +218,7 @@ export function QuoteReviewPanel({ quoteId, offers, loading, onSelect }: QuoteRe
     setDecidedId(target.id)
     try {
       await rejectMutation.mutateAsync({ offerId: target.id, reason })
-      setRejectingOffer(null)
+      setAction(null)
       onSelect(next)
       toastSuccess(`Rejected ${farmerLabel(target)}’s quote.`)
     } catch (requestError) {
@@ -204,39 +227,61 @@ export function QuoteReviewPanel({ quoteId, offers, loading, onSelect }: QuoteRe
     }
   }
 
+  const displayedOffer = activeAction ? activeAction.offer : offer
   const pickupIso = indianDateToIso(pickupDate)
-  const expiry = offer ? formatExpiry(offer.expiresAt, now) : null
-  const place = offer ? [offer.farmerVillage, offer.farmerMandal].filter(Boolean).join(', ') : ''
-
-  const farm = offer?.farmerFarmSizeAcres
-    ? `${formatPrice(offer.farmerFarmSizeAcres)} acres · ${offer.farmerCocoaTreeCount?.toLocaleString('en-IN') ?? '—'} trees`
+  const expiry = displayedOffer ? formatExpiry(displayedOffer.expiresAt, now) : null
+  const spread = displayedOffer
+    ? priceSpreadLabel(displayedOffer.offeredPricePerKg, displayedOffer.basePricePerKg)
+    : null
+  const estTotal = displayedOffer ? payableFor(displayedOffer.quantityKg, displayedOffer.offeredPricePerKg) : null
+  const highMoisture = displayedOffer ? Number(displayedOffer.moisturePercent) > HIGH_MOISTURE_THRESHOLD : false
+  const place = displayedOffer ? [displayedOffer.farmerVillage, displayedOffer.farmerMandal].filter(Boolean).join(', ') : ''
+  const farm = displayedOffer?.farmerFarmSizeAcres
+    ? `${formatPrice(displayedOffer.farmerFarmSizeAcres)} acres · ${displayedOffer.farmerCocoaTreeCount?.toLocaleString('en-IN') ?? '—'} trees`
     : null
 
   return (
     <Dialog
       open={quoteId !== undefined}
       onOpenChange={(open) => {
-        if (!open && !deciding) onSelect(undefined)
+        if (!open && !deciding) {
+          setAction(null)
+          onSelect(undefined)
+        }
       }}
     >
       <DialogContent
         showCloseButton={false}
         className="flex max-h-[90vh] w-full max-w-[calc(100%-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl"
+        onKeyDown={(event) => {
+          if (event.key === 'Escape' && activeAction && !deciding) {
+            event.preventDefault()
+            event.stopPropagation()
+            setDecisionError(null)
+            setAction(null)
+          }
+        }}
       >
-        <header className="flex items-center justify-between gap-3 border-b px-5 py-3">
-          <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Quote review</span>
+        <header className="flex shrink-0 items-center justify-between gap-3 border-b px-5 py-3">
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Quote review</span>
+            {found ? (
+              <span className="text-xs text-muted-foreground tabular-nums">
+                · {index + 1} of {offers.length}
+              </span>
+            ) : null}
+          </div>
           <div className="flex shrink-0 items-center gap-1">
             {found ? (
               <>
-                <span className="mr-1 text-xs text-muted-foreground tabular-nums">
-                  {index + 1} of {offers.length}
-                </span>
                 <Button
                   variant="ghost"
                   size="icon-sm"
                   aria-label="Previous quote"
-                  disabled={index === 0}
+                  title="Previous quote (K)"
+                  disabled={index === 0 || deciding}
                   onClick={() => {
+                    setAction(null)
                     cue('navigate', { emphasis: 'subtle', direction: 'back' })
                     onSelect(offers[index - 1].id)
                   }}
@@ -247,12 +292,11 @@ export function QuoteReviewPanel({ quoteId, offers, loading, onSelect }: QuoteRe
                   variant="ghost"
                   size="icon-sm"
                   aria-label="Next quote"
-                  disabled={index === offers.length - 1}
+                  title="Next quote (J)"
+                  disabled={index === offers.length - 1 || deciding}
                   onClick={() => {
-                    cue('navigate', {
-                      emphasis: 'subtle',
-                      direction: 'forward',
-                    })
+                    setAction(null)
+                    cue('navigate', { emphasis: 'subtle', direction: 'forward' })
                     onSelect(offers[index + 1].id)
                   }}
                 >
@@ -260,41 +304,41 @@ export function QuoteReviewPanel({ quoteId, offers, loading, onSelect }: QuoteRe
                 </Button>
               </>
             ) : null}
-            <DialogClose render={<Button variant="ghost" size="icon-sm" aria-label="Close" />}>
+            <DialogClose render={<Button variant="ghost" size="icon-sm" aria-label="Close" disabled={deciding} />}>
               <XIcon aria-hidden />
             </DialogClose>
           </div>
         </header>
 
         <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-          {offer ? (
-            <aside className="grid content-start gap-4 border-b bg-muted/25 p-5 md:w-72 md:shrink-0 md:overflow-y-auto md:border-r md:border-b-0">
+          {displayedOffer ? (
+            <aside className="grid content-start gap-4 border-b bg-muted/25 p-5 md:w-64 md:shrink-0 md:overflow-y-auto md:border-r md:border-b-0">
               <div className="grid justify-items-center gap-3 text-center">
                 <FarmerAvatar
-                  avatarUrl={offer.farmerAvatarUrl}
-                  name={offer.farmerName}
+                  avatarUrl={displayedOffer.farmerAvatarUrl}
+                  name={displayedOffer.farmerName}
                   size="lg"
-                  className="size-24 shrink-0"
+                  className="size-20 shrink-0"
                 />
                 <div className="grid justify-items-center gap-1.5">
                   <DialogTitle className="text-base leading-snug">
                     <Link
                       to="/farmers/$farmerId"
-                      params={{ farmerId: offer.farmerUserId }}
+                      params={{ farmerId: displayedOffer.farmerUserId }}
                       className="underline-offset-4 hover:underline"
                     >
-                      {farmerLabel(offer, 'Unknown farmer')}
+                      {farmerLabel(displayedOffer, 'Unknown farmer')}
                     </Link>
                   </DialogTitle>
-                  <StatusBadge status={offer.status} />
+                  <StatusBadge status={displayedOffer.status} />
                   <DialogDescription className="text-xs tabular-nums">
-                    {offer.farmerPhoneNumber ? (
+                    {displayedOffer.farmerPhoneNumber ? (
                       <a
-                        href={`tel:${offer.farmerPhoneNumber}`}
+                        href={`tel:${displayedOffer.farmerPhoneNumber}`}
                         className="inline-flex w-fit items-center gap-1 text-foreground/85 underline-offset-4 hover:text-foreground hover:underline"
                       >
                         <PhoneIcon className="size-3.5" aria-hidden />
-                        {formatPhone(offer.farmerPhoneNumber)}
+                        {formatPhone(displayedOffer.farmerPhoneNumber)}
                       </a>
                     ) : null}
                   </DialogDescription>
@@ -322,7 +366,7 @@ export function QuoteReviewPanel({ quoteId, offers, loading, onSelect }: QuoteRe
 
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             {/* Keyed so each quote starts scrolled to the top. */}
-            <div key={offer?.id} className="grid flex-1 content-start gap-4 overflow-y-auto p-5">
+            <div key={displayedOffer?.id} className="grid min-h-0 flex-1 content-start gap-4 overflow-y-auto p-5">
               {missing ? (
                 <Alert>
                   <AlertDescription>
@@ -332,26 +376,51 @@ export function QuoteReviewPanel({ quoteId, offers, loading, onSelect }: QuoteRe
                 </Alert>
               ) : null}
 
-              {offer && expiry ? (
+              {displayedOffer && expiry && spread ? (
                 <>
-                  {/* Deal / quote card */}
-                  <section className="grid gap-3 border bg-background p-4">
-                    <div className="flex items-end justify-between gap-4 border-b pb-3 tabular-nums">
+                  {/* Offer terms & grading card */}
+                  <section className="grid gap-3.5 rounded-xl border bg-muted/20 p-4">
+                    <div className="flex flex-wrap items-end justify-between gap-4 border-b pb-3.5 tabular-nums">
                       <div>
-                        <p className="font-heading text-3xl leading-none">
-                          ₹{offer.offeredPricePerKg}{' '}
+                        <p className="font-heading text-3xl leading-none font-semibold">
+                          ₹{displayedOffer.offeredPricePerKg}{' '}
                           <span className="text-sm font-normal text-muted-foreground">/ kg</span>
                         </p>
-                        <p className="mt-1 text-xs text-muted-foreground">
-                          Base ₹{formatPrice(offer.basePricePerKg)} / kg
+                        <p
+                          className={cn(
+                            'mt-1 text-xs',
+                            spread.below ? 'font-medium text-destructive' : 'text-muted-foreground',
+                          )}
+                        >
+                          {spread.text}
                         </p>
                       </div>
-                      <div className="grid justify-items-end gap-1">
-                        <span className="font-heading text-lg font-medium">{offer.quantityQuintals} qtl</span>
+                      <div className="grid justify-items-end gap-0.5">
+                        <span className="font-heading text-lg font-medium">{displayedOffer.quantityQuintals} qtl</span>
+                        {estTotal ? (
+                          <span className="text-xs text-muted-foreground">Est. {formatRupees(estTotal)}</span>
+                        ) : null}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2 text-xs tabular-nums">
+                      <div className="rounded-lg border bg-background px-3 py-2">
+                        <span className="block text-[11px] text-muted-foreground">Moisture</span>
+                        <span className={cn('mt-0.5 block text-sm font-medium', highMoisture && 'text-destructive')}>
+                          {displayedOffer.moisturePercent}%
+                        </span>
+                      </div>
+                      <div className="rounded-lg border bg-background px-3 py-2">
+                        <span className="block text-[11px] text-muted-foreground">Beans / 100 g</span>
+                        <span className="mt-0.5 block text-sm font-medium">{displayedOffer.beanCountPer100g}</span>
+                      </div>
+                      <div className="rounded-lg border bg-background px-3 py-2">
+                        <span className="block text-[11px] text-muted-foreground">Expiry</span>
                         <span
-                          className={
-                            expiry.urgent ? 'text-xs font-medium text-destructive' : 'text-xs text-muted-foreground'
-                          }
+                          className={cn(
+                            'mt-0.5 block truncate text-sm font-medium',
+                            expiry.urgent && 'text-destructive',
+                          )}
                         >
                           {expiry.label}
                         </span>
@@ -359,22 +428,180 @@ export function QuoteReviewPanel({ quoteId, offers, loading, onSelect }: QuoteRe
                     </div>
 
                     <dl className="text-sm">
-                      {(() => {
-                        const total = payableFor(offer.quantityKg, offer.offeredPricePerKg)
-                        return total ? (
-                          <DetailRow
-                            label={`Estimated total (${trimZeros(offer.quantityKg)} kg × ₹${trimZeros(offer.offeredPricePerKg)}/kg)`}
-                            value={formatRupees(total)}
-                          />
-                        ) : null
-                      })()}
-                      <DetailRow label="Moisture (self-reported)" value={`${offer.moisturePercent}%`} />
-                      <DetailRow label="Beans per 100 g" value={offer.beanCountPer100g} />
-                      <DetailRow label="Ready date" value={formatDateForIndia(offer.readyOn)} />
-                      <DetailRow label="Pickup address" value={offer.pickupLocation ?? 'Not provided'} />
-                      <DetailRow label="Quote raised on" value={formatSubmittedAt(offer.submittedAt)} />
+                      {estTotal ? (
+                        <DetailRow
+                          label={`Estimated total (${trimZeros(displayedOffer.quantityKg)} kg × ₹${trimZeros(displayedOffer.offeredPricePerKg)}/kg)`}
+                          value={formatRupees(estTotal)}
+                        />
+                      ) : null}
+                      <DetailRow label="Ready date" value={formatDateForIndia(displayedOffer.readyOn)} />
+                      <DetailRow label="Pickup address" value={displayedOffer.pickupLocation ?? 'Not provided'} />
+                      <DetailRow label="Quote raised on" value={formatSubmittedAt(displayedOffer.submittedAt)} />
                     </dl>
                   </section>
+
+                  {/* Inline Accept confirmation (no stacked modal) */}
+                  {activeAction?.kind === 'accept' ? (
+                    <section className="grid gap-4 rounded-xl border bg-background p-4 shadow-xs">
+                      <div className="grid gap-1">
+                        <h3 className="font-heading text-sm font-semibold">Accept quote &amp; create deal</h3>
+                        <p className="text-xs text-muted-foreground">
+                          Locks ₹{activeAction.offer.offeredPricePerKg} / kg for {activeAction.offer.quantityQuintals}{' '}
+                          quintals, even if the base price changes later.
+                        </p>
+                      </div>
+
+                      {activeAction.offer.pickupLocation ? (
+                        <div className="grid gap-2 text-sm">
+                          <Label htmlFor="accept-pickup-date">
+                            Pickup date <span className="text-muted-foreground">(optional)</span>
+                          </Label>
+                          <div className="flex gap-2">
+                            <DatePicker
+                              id="accept-pickup-date"
+                              className="w-auto flex-1"
+                              placeholder="No date picked"
+                              disablePast
+                              value={pickupDate}
+                              onChange={setPickupDate}
+                            />
+                            {pickupDate ? (
+                              <Button type="button" variant="ghost" disabled={deciding} onClick={() => setPickupDate('')}>
+                                Clear
+                              </Button>
+                            ) : null}
+                          </div>
+                          {pickupIso && pickupIso < activeAction.offer.readyOn ? (
+                            <p className="text-xs font-medium text-destructive" role="status">
+                              This is before the farmer’s ready date ({formatDateForIndia(activeAction.offer.readyOn)}).
+                              Check with them first.
+                            </p>
+                          ) : null}
+                          <p className="text-xs text-muted-foreground">Pickup from: {activeAction.offer.pickupLocation}</p>
+                        </div>
+                      ) : (
+                        <p className="text-xs text-muted-foreground">
+                          This quote has no pickup address yet. You can schedule a date once the farmer adds one in the
+                          app.
+                        </p>
+                      )}
+
+                      {decisionError ? (
+                        <p className="text-xs text-destructive" role="alert">
+                          {decisionError}
+                        </p>
+                      ) : null}
+
+                      <div className="flex justify-end gap-2 border-t pt-3">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={deciding}
+                          onClick={() => {
+                            setDecisionError(null)
+                            setAction(null)
+                          }}
+                        >
+                          Back
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={deciding || activeAction.offer.status !== 'pending'}
+                          onClick={() => void acceptOffer(activeAction.offer)}
+                        >
+                          {acceptMutation.isPending
+                            ? 'Accepting…'
+                            : pickupIso
+                              ? 'Accept & schedule pickup'
+                              : 'Accept without a date'}
+                        </Button>
+                      </div>
+                    </section>
+                  ) : null}
+
+                  {/* Inline Reject form (no stacked modal) */}
+                  {activeAction?.kind === 'reject' ? (
+                    <form
+                      className="grid gap-4 rounded-xl border border-destructive/30 bg-background p-4 shadow-xs"
+                      onSubmit={(event) => {
+                        event.preventDefault()
+                        void rejectOffer(activeAction.offer)
+                      }}
+                    >
+                      <div className="grid gap-1">
+                        <h3 className="font-heading text-sm font-semibold">Reject quote</h3>
+                        <p className="text-xs text-muted-foreground">
+                          Your reason is shown to {farmerLabel(activeAction.offer)} in My quotes and kept in the audit
+                          log.
+                        </p>
+                      </div>
+
+                      <div className="grid gap-2">
+                        <Label htmlFor="reject-reason" className="text-xs">
+                          Reason
+                        </Label>
+                        <div
+                          className="flex flex-wrap gap-1.5"
+                          role="group"
+                          aria-label="Common reasons"
+                          data-cuelume-emphasis="subtle"
+                        >
+                          {commonRejectReasons.map((reason) => {
+                            const selected = rejectReason.includes(reason)
+                            return (
+                              <Button
+                                key={reason}
+                                type="button"
+                                size="xs"
+                                variant={selected ? 'default' : 'outline'}
+                                aria-pressed={selected}
+                                disabled={deciding}
+                                data-cuelume-toggle=""
+                                onClick={() => setRejectReason((current) => toggleReason(current, reason))}
+                              >
+                                {reason.replace(/\.$/, '')}
+                              </Button>
+                            )
+                          })}
+                        </div>
+                        <Textarea
+                          id="reject-reason"
+                          rows={3}
+                          maxLength={500}
+                          autoFocus
+                          placeholder="Pick a reason above or write your own."
+                          value={rejectReason}
+                          onChange={(event) => setRejectReason(event.target.value)}
+                        />
+                      </div>
+
+                      {decisionError ? (
+                        <p className="text-xs text-destructive" role="alert">
+                          {decisionError}
+                        </p>
+                      ) : null}
+
+                      <div className="flex justify-end gap-2 border-t pt-3">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={deciding}
+                          onClick={() => {
+                            setDecisionError(null)
+                            setAction(null)
+                          }}
+                        >
+                          Back
+                        </Button>
+                        <Button type="submit" variant="destructive" size="sm" disabled={deciding}>
+                          {rejectMutation.isPending ? 'Rejecting…' : 'Reject quote'}
+                        </Button>
+                      </div>
+                    </form>
+                  ) : null}
                 </>
               ) : (
                 <div className="grid gap-1">
@@ -384,217 +611,50 @@ export function QuoteReviewPanel({ quoteId, offers, loading, onSelect }: QuoteRe
               )}
             </div>
 
-            {offer ? (
-              <footer className="grid gap-3 border-t bg-muted/15 px-5 py-4">
-                {offer.status !== 'pending' ? (
+            {displayedOffer && !activeAction ? (
+              <footer className="grid shrink-0 gap-3 border-t bg-muted/15 px-5 py-4">
+                {displayedOffer.status !== 'pending' ? (
                   <p className="text-xs text-muted-foreground">
                     The base price changed, so the farmer needs to revise this quote before you can accept it.
                   </p>
                 ) : null}
-                <div className="flex gap-2">
+                <div className="flex items-center gap-2">
                   <Button
-                    size="lg"
                     variant="outline"
                     className="flex-1"
                     disabled={deciding || !found}
                     onClick={() => {
                       setDecisionError(null)
                       setRejectReason('')
-                      setRejectingOffer(offer)
+                      setAction({ kind: 'reject', offer: displayedOffer })
                     }}
                   >
                     Reject
                   </Button>
-                  {offer.status === 'pending' ? (
+                  {displayedOffer.status === 'pending' ? (
                     <Button
-                      size="lg"
                       className="flex-1"
                       disabled={deciding || !found}
                       onClick={() => {
                         setDecisionError(null)
                         setPickupDate('')
-                        setAcceptingOffer(offer)
+                        setAction({ kind: 'accept', offer: displayedOffer })
                       }}
                     >
                       Accept
                     </Button>
                   ) : null}
                 </div>
+                {found && offers.length > 1 ? (
+                  <p className="hidden text-center text-[11px] text-muted-foreground sm:block">
+                    Press <kbd className="rounded border bg-background px-1 py-0.5 font-sans">J</kbd> /{' '}
+                    <kbd className="rounded border bg-background px-1 py-0.5 font-sans">K</kbd> to step through quotes
+                  </p>
+                ) : null}
               </footer>
             ) : null}
           </div>
         </div>
-
-        {/* Inside the panel, so closing one of these doesn't also close the panel. */}
-        <AlertDialog
-          open={acceptingOffer !== null}
-          onOpenChange={(open) => {
-            if (!open && !deciding) setAcceptingOffer(null)
-          }}
-        >
-          <AlertDialogContent>
-            {acceptingOffer ? (
-              <>
-                <AlertDialogHeader>
-                  <AlertDialogTitle>Accept quote and create deal?</AlertDialogTitle>
-                  <AlertDialogDescription>
-                    These terms from {farmerLabel(acceptingOffer)} will be locked into the deal, even if the base price
-                    changes later.
-                  </AlertDialogDescription>
-                </AlertDialogHeader>
-                <dl className="grid grid-cols-2 gap-x-4 gap-y-1 bg-muted px-3 py-2 text-sm">
-                  <dt className="text-muted-foreground">Price</dt>
-                  <dd className="text-right tabular-nums">₹{acceptingOffer.offeredPricePerKg} / kg</dd>
-                  <dt className="text-muted-foreground">Quantity</dt>
-                  <dd className="text-right tabular-nums">{acceptingOffer.quantityQuintals} quintals</dd>
-                  {(() => {
-                    const total = payableFor(acceptingOffer.quantityKg, acceptingOffer.offeredPricePerKg)
-                    return total ? (
-                      <>
-                        <dt className="text-muted-foreground">
-                          Estimated total ({trimZeros(acceptingOffer.quantityKg)} kg × ₹
-                          {trimZeros(acceptingOffer.offeredPricePerKg)}/kg)
-                        </dt>
-                        <dd className="text-right tabular-nums">{formatRupees(total)}</dd>
-                      </>
-                    ) : null
-                  })()}
-                  <dt className="text-muted-foreground">Moisture</dt>
-                  <dd className="text-right tabular-nums">{acceptingOffer.moisturePercent}%</dd>
-                  <dt className="text-muted-foreground">Bean count</dt>
-                  <dd className="text-right tabular-nums">{acceptingOffer.beanCountPer100g} per 100 g</dd>
-                  <dt className="text-muted-foreground">Ready date</dt>
-                  <dd className="text-right tabular-nums">{formatDateForIndia(acceptingOffer.readyOn)}</dd>
-                </dl>
-                {acceptingOffer.pickupLocation ? (
-                  <div className="grid gap-2 text-sm">
-                    <Label htmlFor="accept-pickup-date">
-                      Pickup date <span className="text-muted-foreground">(optional)</span>
-                    </Label>
-                    <div className="flex gap-2">
-                      <DatePicker
-                        id="accept-pickup-date"
-                        className="w-auto flex-1"
-                        placeholder="No date picked"
-                        disablePast
-                        value={pickupDate}
-                        onChange={setPickupDate}
-                      />
-                      {pickupDate ? (
-                        <Button type="button" variant="ghost" disabled={deciding} onClick={() => setPickupDate('')}>
-                          Clear
-                        </Button>
-                      ) : null}
-                    </div>
-                    {pickupIso && pickupIso < acceptingOffer.readyOn ? (
-                      <p className="font-medium text-destructive" role="status">
-                        This is before the farmer’s ready date. Check with them first.
-                      </p>
-                    ) : null}
-                    <p className="text-muted-foreground">Pickup from: {acceptingOffer.pickupLocation}</p>
-                  </div>
-                ) : (
-                  <p className="text-sm text-muted-foreground">
-                    This quote has no pickup address. You can set a date once the farmer adds one in the app.
-                  </p>
-                )}
-                {decisionError ? (
-                  <p className="text-sm text-destructive" role="alert">
-                    {decisionError}
-                  </p>
-                ) : null}
-                <AlertDialogFooter>
-                  <AlertDialogCancel disabled={deciding}>Cancel</AlertDialogCancel>
-                  <AlertDialogAction
-                    disabled={deciding || acceptingOffer.status !== 'pending'}
-                    onClick={() => void acceptOffer(acceptingOffer)}
-                  >
-                    {acceptMutation.isPending
-                      ? 'Accepting…'
-                      : pickupIso
-                        ? 'Accept & schedule pickup'
-                        : 'Accept without a date'}
-                  </AlertDialogAction>
-                </AlertDialogFooter>
-              </>
-            ) : null}
-          </AlertDialogContent>
-        </AlertDialog>
-
-        <Dialog
-          open={rejectingOffer !== null}
-          onOpenChange={(open) => {
-            if (!open && !deciding) setRejectingOffer(null)
-          }}
-        >
-          <DialogContent className="sm:max-w-md">
-            {rejectingOffer ? (
-              <form
-                className="grid gap-4"
-                onSubmit={(event) => {
-                  event.preventDefault()
-                  void rejectOffer(rejectingOffer)
-                }}
-              >
-                <DialogHeader>
-                  <DialogTitle>Reject quote</DialogTitle>
-                  <DialogDescription>
-                    Quote from {farmerLabel(rejectingOffer)}: ₹{rejectingOffer.offeredPricePerKg} / kg for{' '}
-                    {rejectingOffer.quantityQuintals} quintals. The farmer sees your reason in My quotes.
-                  </DialogDescription>
-                </DialogHeader>
-                <div className="grid gap-2">
-                  <Label htmlFor="reject-reason">Reason</Label>
-                  <div
-                    className="flex flex-wrap gap-1.5"
-                    role="group"
-                    aria-label="Common reasons"
-                    data-cuelume-emphasis="subtle"
-                  >
-                    {commonRejectReasons.map((reason) => {
-                      const selected = rejectReason.includes(reason)
-                      return (
-                        <Button
-                          key={reason}
-                          type="button"
-                          size="sm"
-                          variant={selected ? 'default' : 'outline'}
-                          aria-pressed={selected}
-                          disabled={deciding}
-                          data-cuelume-toggle=""
-                          onClick={() => setRejectReason((current) => toggleReason(current, reason))}
-                        >
-                          {reason.replace(/\.$/, '')}
-                        </Button>
-                      )
-                    })}
-                  </div>
-                  <Textarea
-                    id="reject-reason"
-                    rows={3}
-                    maxLength={500}
-                    placeholder="Pick a reason above or write your own."
-                    value={rejectReason}
-                    onChange={(event) => setRejectReason(event.target.value)}
-                  />
-                </div>
-                {decisionError ? (
-                  <p className="text-sm text-destructive" role="alert">
-                    {decisionError}
-                  </p>
-                ) : null}
-                <DialogFooter>
-                  <DialogClose render={<Button type="button" variant="outline" disabled={deciding} />}>
-                    Cancel
-                  </DialogClose>
-                  <Button type="submit" variant="destructive" disabled={deciding}>
-                    {rejectMutation.isPending ? 'Rejecting…' : 'Reject quote'}
-                  </Button>
-                </DialogFooter>
-              </form>
-            ) : null}
-          </DialogContent>
-        </Dialog>
       </DialogContent>
     </Dialog>
   )

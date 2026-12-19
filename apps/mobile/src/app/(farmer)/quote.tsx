@@ -3,11 +3,16 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type ReactNode } from "react";
 import {
   ActivityIndicator,
+  Keyboard,
   Pressable,
   StyleSheet,
   View,
 } from "react-native";
-import { KeyboardAwareScrollView, type KeyboardAwareScrollViewRef } from "react-native-keyboard-controller";
+import {
+  KeyboardAwareScrollView,
+  KeyboardStickyView,
+  type KeyboardAwareScrollViewRef,
+} from "react-native-keyboard-controller";
 import Animated, { FadeIn } from "react-native-reanimated";
 import { router, useLocalSearchParams } from "expo-router";
 import { usePreventRemove } from "expo-router/react-navigation";
@@ -40,9 +45,9 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Icon } from "@/components/ui/icon";
 import { InputField } from "@/components/ui/input-field";
+import { LiveBasePricePill } from "@/components/live-price-card";
 import { QuoteConfirmed } from "@/components/quote-confirmed";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { FORM_KEYBOARD_BOTTOM_OFFSET, FormKeyboardToolbar } from "@/components/ui/form-keyboard-toolbar";
 import { StepProgress } from "@/components/ui/step-progress";
 import { SegmentedToggle } from "@/components/ui/segmented-toggle";
 import { ThemedText } from "@/components/themed-text";
@@ -304,6 +309,8 @@ export default function QuoteScreen() {
   const branch = useIfscBranch(newBank.ifsc);
   // "Another day" opens the phone's date picker straight away.
   const [datePickerOpen, setDatePickerOpen] = useState(false);
+  // Measured height of the sticky bottom footer so the scroll view clears it when typing.
+  const [footerHeight, setFooterHeight] = useState(0);
 
   const revisingId = typeof offerId === "string" && offerId ? offerId : null;
   const quotesResult = useQuery(quotesQuery);
@@ -332,7 +339,7 @@ export default function QuoteScreen() {
   }
 
   // A new offer starts with the last quote's quality details, once, the first time quotes
-  // arrive. The quality step says so, and the farmer can change them there.
+  // arrive, so returning farmers can adjust them or move straight on.
   const [qualityChecked, setQualityChecked] = useState(false);
   const [qualityFromLastQuote, setQualityFromLastQuote] = useState(false);
   if (!revisingId && quotesResult.data && !qualityChecked) {
@@ -565,6 +572,8 @@ export default function QuoteScreen() {
 
   /** Moves to a step, starting at its top rather than where the last one was scrolled. */
   function showStep(target: Step, fromReview = false) {
+    // Keep the keyboard open entering Bean quality (which auto-focuses its first field).
+    if (target !== 1) Keyboard.dismiss();
     setError(null);
     setDatePickerOpen(false);
     setReturnToReview(fromReview);
@@ -749,18 +758,23 @@ export default function QuoteScreen() {
       ? "You can change it until the buying team decides."
       : "Your offer stays open until the end of today.";
 
+  // Height of the sticky footer while the keyboard is open (safe-area padding drops under the keyboard).
+  const visibleFooterHeight = footerHeight > 0 ? Math.max(0, footerHeight - insets.bottom) : 80;
+  const showSubtitle = !(inForm && step < REVIEW && (step > 0 || hasEstimate));
+
   return (
     <ThemedView style={styles.screen}>
-      {/* Scrolls the focused field above the keyboard (and the toolbar on top of it) on both platforms. */}
+      {/* Scrolls the focused field above the sticky footer and keyboard on both platforms. */}
       <KeyboardAwareScrollView
         ref={scrollRef}
         style={styles.screen}
-        bottomOffset={FORM_KEYBOARD_BOTTOM_OFFSET}
+        bottomOffset={inForm ? visibleFooterHeight + Space.nine : Space.seven}
+        extraKeyboardSpace={inForm ? -insets.bottom : 0}
         contentContainerStyle={[
           styles.content,
           {
             paddingTop: insets.top + Space.four,
-            paddingBottom: insets.bottom + Space.seven,
+            paddingBottom: inForm ? Space.five : insets.bottom + Space.seven,
           },
         ]}
         keyboardShouldPersistTaps="handled"
@@ -788,17 +802,29 @@ export default function QuoteScreen() {
           </View>
         ) : null}
 
-        {submitted ? null : <View style={styles.header}>
-          {inForm && step !== REVIEW && !revising ? null : step === REVIEW ? null : (
-            <ThemedText type="label" themeColor="textSecondary">
-              {revisingId ? "SELL COCOA · CHANGE QUOTE" : "SELL COCOA"}
-            </ThemedText>
-          )}
-          <ThemedText type="title">{title}</ThemedText>
-          {inForm && step > 0 && step < REVIEW ? null : (
-            <ThemedText themeColor="textSecondary">{subtitle}</ThemedText>
-          )}
-        </View>}
+        {submitted ? null : (
+          <View style={styles.header}>
+            {inForm && step !== REVIEW && !revising ? null : step === REVIEW ? null : (
+              <ThemedText type="label" themeColor="textSecondary">
+                {revisingId ? "SELL COCOA · CHANGE QUOTE" : "SELL COCOA"}
+              </ThemedText>
+            )}
+            <View style={styles.titleRow}>
+              <ThemedText type="title" style={styles.titleText}>
+                {title}
+              </ThemedText>
+              {inForm && step === 0 && price ? (
+                <LiveBasePricePill
+                  query={priceQuery}
+                  basePricePerKg={offerPriceFromBase(price.basePricePerKg)}
+                />
+              ) : null}
+            </View>
+            {showSubtitle ? (
+              <ThemedText themeColor="textSecondary">{subtitle}</ThemedText>
+            ) : null}
+          </View>
+        )}
 
         {submitted ? (
           <QuoteConfirmed
@@ -914,7 +940,9 @@ export default function QuoteScreen() {
                   value={fields.offeredPricePerKg}
                   onChangeText={(value) => setField("offeredPricePerKg", value)}
                   placeholder={offerPriceFromBase(price.basePricePerKg)}
-                  hint={`Today's base: ₹${offerPriceFromBase(price.basePricePerKg)}/kg`}
+                  inputProps={{
+                    accessibilityHint: `Today's price: ₹${offerPriceFromBase(price.basePricePerKg)}/kg`,
+                  }}
                   prefix="₹"
                   unit="/kg"
                   returnKeyType="done"
@@ -934,11 +962,11 @@ export default function QuoteScreen() {
               </Card>
             ) : step === 1 ? (
               <Card style={styles.formCard}>
-                <ThemedText themeColor="textSecondary">
-                  {qualityFromLastQuote
-                    ? "Filled in from your last quote. Change them if these beans are different."
-                    : "Check a sample of the beans you are selling. The buying team confirms these at pickup."}
-                </ThemedText>
+                {qualityFromLastQuote ? null : (
+                  <ThemedText themeColor="textSecondary">
+                    Check a sample of the beans you are selling. The buying team confirms these at pickup.
+                  </ThemedText>
+                )}
                 <InputField
                   label="BEAN MOISTURE (%)"
                   error={fieldErrors.moisturePercent}
@@ -948,6 +976,7 @@ export default function QuoteScreen() {
                   placeholder="e.g. 7.5"
                   hint="The reading from a moisture meter."
                   keyboardType="decimal-pad"
+                  inputProps={{ autoFocus: true }}
                 />
                 <InputField
                   label="BEAN COUNT PER 100 G"
@@ -1097,89 +1126,99 @@ export default function QuoteScreen() {
                 </View>
               </Card>
             ) : (
-              <View style={styles.reviewWrap}>
-                <Card style={styles.formCard}>
-                  <View style={[styles.totalBox, { backgroundColor: theme.accentCard }]}>
-                    <ThemedText type="label" themeColor="textSecondary">
-                      ESTIMATED VALUE
-                    </ThemedText>
-                    <ThemedText type="price">{formatRupees(estimatedTotal)}</ThemedText>
-                    <ThemedText type="smallBold">
-                      {formatAmount(quantityKg)} kg × ₹{fields.offeredPricePerKg.trim()}/kg
-                    </ThemedText>
-                    <ThemedText type="small" themeColor="textSecondary">
-                      Final payout uses pickup weight.
-                    </ThemedText>
-                  </View>
-                  <ReviewSection title="COCOA" onChange={() => showStep(0, true)}>
-                    <ReviewRow label="Quantity" value={`${formatAmount(quantityKg)} kg`} />
-                    <ReviewRow label="Price" value={`₹${fields.offeredPricePerKg.trim()} / kg`} />
-                  </ReviewSection>
-                  <ReviewSection title="QUALITY" onChange={() => showStep(1, true)}>
-                    <ReviewRow label="Moisture" value={`${fields.moisturePercent.trim()}%`} />
-                    <ReviewRow label="Bean count" value={`${fields.beanCountPer100g.trim()} / 100 g`} />
-                  </ReviewSection>
-                  <ReviewSection title="PICKUP" onChange={() => showStep(2, true)}>
-                    <ReviewRow label="Ready on" value={fields.readyOn ? formatDateForIndia(fields.readyOn) : ""} />
-                    <ReviewRow label="Address" value={pickupSummary} />
-                    {usingNewAddress ? (
-                      <ThemedText type="small" themeColor="textSecondary">
-                        Saved for next time.
-                      </ThemedText>
-                    ) : null}
-                  </ReviewSection>
-                  <ReviewSection title="PAYOUT" onChange={() => showStep(3, true)}>
-                    <ReviewRow label="Account" value={bankSummary} />
-                    {usingNewBank ? (
-                      <ThemedText type="small" themeColor="textSecondary">
-                        Saved for next time.
-                      </ThemedText>
-                    ) : null}
-                  </ReviewSection>
-                </Card>
-                <View style={styles.actions}>
-                  <FormError message={error} />
-                  <Button
-                    label={revisingId ? "Save changes" : "Submit quote"}
-                    onPress={confirmSubmission}
-                    loading={submitting}
-                    disabled={Boolean(revisingId && !dirty)}
-                  />
+              <Card style={styles.formCard}>
+                <View style={[styles.totalBox, { backgroundColor: theme.accentCard }]}>
+                  <ThemedText type="label" themeColor="textSecondary">
+                    ESTIMATED VALUE
+                  </ThemedText>
+                  <ThemedText type="price">{formatRupees(estimatedTotal)}</ThemedText>
+                  <ThemedText type="smallBold">
+                    {formatAmount(quantityKg)} kg × ₹{fields.offeredPricePerKg.trim()}/kg
+                  </ThemedText>
+                  <ThemedText type="small" themeColor="textSecondary">
+                    Final payout uses pickup weight.
+                  </ThemedText>
                 </View>
-              </View>
+                <ReviewSection title="COCOA" onChange={() => showStep(0, true)}>
+                  <ReviewRow label="Quantity" value={`${formatAmount(quantityKg)} kg`} />
+                  <ReviewRow label="Price" value={`₹${fields.offeredPricePerKg.trim()} / kg`} />
+                </ReviewSection>
+                <ReviewSection title="QUALITY" onChange={() => showStep(1, true)}>
+                  <ReviewRow label="Moisture" value={`${fields.moisturePercent.trim()}%`} />
+                  <ReviewRow label="Bean count" value={`${fields.beanCountPer100g.trim()} / 100 g`} />
+                </ReviewSection>
+                <ReviewSection title="PICKUP" onChange={() => showStep(2, true)}>
+                  <ReviewRow label="Ready on" value={fields.readyOn ? formatDateForIndia(fields.readyOn) : ""} />
+                  <ReviewRow label="Address" value={pickupSummary} />
+                  {usingNewAddress ? (
+                    <ThemedText type="small" themeColor="textSecondary">
+                      Saved for next time.
+                    </ThemedText>
+                  ) : null}
+                </ReviewSection>
+                <ReviewSection title="PAYOUT" onChange={() => showStep(3, true)}>
+                  <ReviewRow label="Account" value={bankSummary} />
+                  {usingNewBank ? (
+                    <ThemedText type="small" themeColor="textSecondary">
+                      Saved for next time.
+                    </ThemedText>
+                  ) : null}
+                </ReviewSection>
+              </Card>
             )}
           </Animated.View>
         )}
-
-        {inForm && step !== REVIEW ? (
-          <View style={styles.actions}>
-            <FormError message={error} />
-            <View style={styles.actionRow}>
-              {/* Only between steps of a new offer; after a Change the main button already returns to the review. */}
-              {previousStep !== null && !returnToReview ? (
-                <Button
-                  label="←  Back"
-                  variant="outline"
-                  style={styles.backAction}
-                  onPress={() => showStep(previousStep)}
-                />
-              ) : null}
-              <Button
-                label={
-                  returnToReview ? "Back to review" : revising || step === LAST_QUESTION_STEP ? "Review  →" : "Next  →"
-                }
-                style={styles.nextAction}
-                onPress={continueFromStep}
-                disabled={
-                  (step === 2 && (addressesLoading || Boolean(addressesError))) ||
-                  (step === 3 && (bankLoading || Boolean(bankError)))
-                }
-              />
-            </View>
-          </View>
-        ) : null}
       </KeyboardAwareScrollView>
-      <FormKeyboardToolbar />
+
+      {/* Pinned above the keyboard so Next / Submit stays reachable while typing. */}
+      {inForm ? (
+        <KeyboardStickyView offset={{ closed: 0, opened: insets.bottom }}>
+          <View
+            onLayout={({ nativeEvent }) => setFooterHeight(nativeEvent.layout.height)}
+            style={[
+              styles.footer,
+              {
+                backgroundColor: theme.background,
+                borderTopColor: theme.border,
+                paddingBottom: insets.bottom + Space.four,
+              },
+            ]}
+          >
+            <FormError message={error} />
+            {step === REVIEW ? (
+              <Button
+                label={revisingId ? "Save changes" : "Submit quote"}
+                onPress={confirmSubmission}
+                loading={submitting}
+                disabled={Boolean(revisingId && !dirty)}
+              />
+            ) : (
+              <View style={styles.actionRow}>
+                {/* Only between steps of a new offer; after a Change the main button already returns to the review. */}
+                {previousStep !== null && !returnToReview ? (
+                  <Button
+                    label="←  Back"
+                    variant="outline"
+                    style={styles.backAction}
+                    onPress={() => showStep(previousStep)}
+                  />
+                ) : null}
+                <Button
+                  label={
+                    returnToReview ? "Back to review" : revising || step === LAST_QUESTION_STEP ? "Review  →" : "Next  →"
+                  }
+                  style={styles.nextAction}
+                  onPress={continueFromStep}
+                  disabled={
+                    (step === 2 && (addressesLoading || Boolean(addressesError))) ||
+                    (step === 3 && (bankLoading || Boolean(bankError)))
+                  }
+                />
+              </View>
+            )}
+          </View>
+        </KeyboardStickyView>
+      ) : null}
       <ConfirmDialog
         visible={confirmingDiscard}
         title={revisingId ? "Discard your changes?" : "Discard this offer?"}
@@ -1210,6 +1249,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: Space.page,
   },
   header: { gap: Space.two },
+  titleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: Space.two,
+  },
+  titleText: { flexShrink: 1 },
   topline: { flexDirection: "row", alignItems: "center", gap: Space.three },
   progressBar: { flex: 1 },
   backButton: {
@@ -1238,7 +1284,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: Radius.control,
   },
-  reviewWrap: { gap: Space.four },
   reviewSection: {
     gap: Space.one,
     paddingTop: Space.three,
@@ -1254,7 +1299,12 @@ const styles = StyleSheet.create({
   reviewValue: { flexShrink: 1, textAlign: "right" },
   totalBox: { gap: Space.one, borderRadius: Radius.control, padding: Space.three },
   notice: { gap: Space.one, borderLeftWidth: 3, paddingLeft: Space.three },
-  actions: { gap: Space.three },
+  footer: {
+    gap: Space.three,
+    paddingHorizontal: Space.page,
+    paddingTop: Space.three,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
   actionRow: { flexDirection: "row", gap: Space.three },
   backAction: { flex: 1 },
   nextAction: { flex: 2 },

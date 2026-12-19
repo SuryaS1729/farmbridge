@@ -7,6 +7,7 @@
     "cf-typegen": "wrangler types --env-interface CloudflareBindings",
     "openapi": "tsx scripts/export-openapi.ts",
     "check-types": "tsc --noEmit",
+    "lint": "oxlint",
     "test": "vitest run"
   },
   "dependencies": {
@@ -24,6 +25,7 @@
     "@types/pg": "^8.23.1",
     "dotenv": "^18.0.9",
     "drizzle-kit": "^0.31.11",
+    "oxlint": "^1.81.0",
     "tsx": "^4.23.15",
     "vitest": "^5.1.2",
     "wrangler": "^4.150.0"

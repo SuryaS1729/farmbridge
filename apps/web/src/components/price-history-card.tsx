@@ -11,9 +11,9 @@ import { priceHistoryQueryOptions, type PriceHistoryRange } from '@/lib/price'
 import { cn } from '@/lib/utils'
 
 const RANGES: { value: PriceHistoryRange; label: string; phrase: string }[] = [
-  { value: 'week', label: 'Week', phrase: 'this week' },
-  { value: 'month', label: 'Month', phrase: 'this month' },
-  { value: 'year', label: 'Year', phrase: 'this year' },
+  { value: 'week', label: '1W', phrase: 'this week' },
+  { value: 'month', label: '1M', phrase: 'this month' },
+  { value: 'year', label: '1Y', phrase: 'this year' },
 ]
 
 const chartConfig = {
@@ -32,7 +32,7 @@ function axisDate(isoDate: string, range: PriceHistoryRange) {
 }
 
 /** Published cocoa prices over the last week, month or year, for setting today's price. */
-export function PriceHistoryCard() {
+export function PriceHistoryCard({ embedded = false }: { embedded?: boolean }) {
   const [range, setRange] = useState<PriceHistoryRange>('month')
   const query = useQuery(priceHistoryQueryOptions(range))
   const phrase = RANGES.find((r) => r.value === range)?.phrase ?? ''
@@ -46,108 +46,144 @@ export function PriceHistoryCard() {
   const last = data[data.length - 1]
   const change = first && last && data.length > 1 && first.price > 0 ? last.price - first.price : null
 
+  const rangeToggle = (
+    <div
+      className="inline-flex shrink-0 items-center rounded-md border bg-muted/40 p-0.5"
+      role="group"
+      aria-label="Price history range"
+      data-cuelume-emphasis="subtle"
+    >
+      {RANGES.map((r) => (
+        <button
+          key={r.value}
+          type="button"
+          aria-pressed={range === r.value}
+          data-cuelume-select=""
+          onClick={() => setRange(r.value)}
+          className={cn(
+            'rounded-sm px-2 py-0.5 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
+            range === r.value
+              ? 'bg-background text-foreground shadow-2xs'
+              : 'text-muted-foreground hover:text-foreground',
+          )}
+        >
+          {r.label}
+        </button>
+      ))}
+    </div>
+  )
+
+  const summary = (
+    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-xs tabular-nums">
+      <span>
+        {change === null ? (
+          <span className="text-muted-foreground">Published cocoa base price per kg.</span>
+        ) : Math.abs(change) < 0.005 ? (
+          <span className="text-muted-foreground">No change {phrase}</span>
+        ) : (
+          <span className={change > 0 ? 'font-medium text-primary' : 'font-medium text-destructive'}>
+            {change > 0 ? '▲' : '▼'} {rupees(Math.abs(change))} (
+            {((Math.abs(change) / first!.price) * 100).toFixed(1)}%) {phrase}
+          </span>
+        )}
+      </span>
+      {prices.length > 1 ? (
+        <span className="text-muted-foreground">
+          High {rupees(Math.max(...prices))} · Low {rupees(Math.min(...prices))}
+        </span>
+      ) : null}
+    </div>
+  )
+
+  const chartBody = query.isPending ? (
+    <p className="py-12 text-center text-sm text-muted-foreground">Loading…</p>
+  ) : query.isError ? (
+    <div className="flex flex-col items-center gap-2 py-12 text-sm text-muted-foreground">
+      {getErrorMessage(query.error)}
+      <Button size="xs" variant="outline" onClick={() => void query.refetch()}>
+        Try again
+      </Button>
+    </div>
+  ) : data.length < 2 ? (
+    <p className="py-12 text-center text-sm text-muted-foreground">
+      Not enough published prices yet to chart {phrase}.
+    </p>
+  ) : (
+    <ChartContainer config={chartConfig} className={cn('aspect-auto w-full', embedded ? 'h-44' : 'h-52')}>
+      <AreaChart data={data} margin={{ left: 0, right: 8, top: 6, bottom: 0 }}>
+        <defs>
+          <linearGradient id="fillPrice" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="5%" stopColor="var(--color-price)" stopOpacity={0.28} />
+            <stop offset="95%" stopColor="var(--color-price)" stopOpacity={0.02} />
+          </linearGradient>
+        </defs>
+        <CartesianGrid vertical={false} />
+        <XAxis
+          dataKey="date"
+          tickLine={false}
+          axisLine={false}
+          tickMargin={8}
+          minTickGap={36}
+          tickFormatter={(value: string) => axisDate(value, range)}
+        />
+        <YAxis
+          dataKey="price"
+          tickLine={false}
+          axisLine={false}
+          width={52}
+          domain={['auto', 'auto']}
+          tickFormatter={(value: number) => '₹' + value}
+        />
+        <ChartTooltip
+          content={
+            <ChartTooltipContent
+              indicator="line"
+              labelFormatter={(_, payload) => {
+                const date = payload?.[0]?.payload?.date as string | undefined
+                return date ? formatDateForIndia(date) : ''
+              }}
+              formatter={(value) => (
+                <span className="font-medium tabular-nums">{rupees(Number(value))} / kg</span>
+              )}
+            />
+          }
+        />
+        <Area
+          dataKey="price"
+          type="monotone"
+          stroke="var(--color-price)"
+          strokeWidth={2}
+          fill="url(#fillPrice)"
+        />
+      </AreaChart>
+    </ChartContainer>
+  )
+
+  if (embedded) {
+    return (
+      <div className="grid gap-3">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Price history</h3>
+          {rangeToggle}
+        </div>
+        {summary}
+        {chartBody}
+      </div>
+    )
+  }
+
   return (
     <Card>
-      <CardHeader className="flex flex-wrap items-start justify-between gap-4">
+      <CardHeader className="flex flex-wrap items-start justify-between gap-3">
         <div className="grid gap-1">
-          <CardTitle className="text-lg">Price history</CardTitle>
-          <CardDescription className="tabular-nums">
-            {change === null ? (
-              'Published cocoa base price per kg.'
-            ) : Math.abs(change) < 0.005 ? (
-              `No change ${phrase}.`
-            ) : (
-              <span className={change > 0 ? 'text-primary' : 'text-destructive'}>
-                {change > 0 ? '▲' : '▼'} {rupees(Math.abs(change))} (
-                {((Math.abs(change) / first!.price) * 100).toFixed(1)}%) {phrase}
-              </span>
-            )}
-            {prices.length > 1 ? (
-              <span className="ml-3">
-                High {rupees(Math.max(...prices))} · Low {rupees(Math.min(...prices))}
-              </span>
-            ) : null}
-          </CardDescription>
+          <CardTitle className="text-base">Price history</CardTitle>
+          <CardDescription>Published cocoa base price per kg.</CardDescription>
         </div>
-        <div className="flex gap-1" role="group" aria-label="Price history range" data-cuelume-emphasis="subtle">
-          {RANGES.map((r) => (
-            <Button
-              key={r.value}
-              size="sm"
-              variant={range === r.value ? 'default' : 'outline'}
-              aria-pressed={range === r.value}
-              data-cuelume-select=""
-              onClick={() => setRange(r.value)}
-            >
-              {r.label}
-            </Button>
-          ))}
-        </div>
+        {rangeToggle}
       </CardHeader>
-      <CardContent>
-        {query.isPending ? (
-          <p className="py-16 text-center text-sm text-muted-foreground">Loading…</p>
-        ) : query.isError ? (
-          <div className="flex flex-col items-center gap-2 py-16 text-sm text-muted-foreground">
-            {getErrorMessage(query.error)}
-            <Button size="xs" variant="outline" onClick={() => void query.refetch()}>
-              Try again
-            </Button>
-          </div>
-        ) : data.length < 2 ? (
-          <p className="py-16 text-center text-sm text-muted-foreground">
-            Not enough published prices yet to chart {phrase}.
-          </p>
-        ) : (
-          <ChartContainer config={chartConfig} className={cn('aspect-auto h-64 w-full')}>
-            <AreaChart data={data} margin={{ left: 4, right: 12, top: 8 }}>
-              <defs>
-                <linearGradient id="fillPrice" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="var(--color-price)" stopOpacity={0.3} />
-                  <stop offset="95%" stopColor="var(--color-price)" stopOpacity={0.02} />
-                </linearGradient>
-              </defs>
-              <CartesianGrid vertical={false} />
-              <XAxis
-                dataKey="date"
-                tickLine={false}
-                axisLine={false}
-                tickMargin={8}
-                minTickGap={32}
-                tickFormatter={(value: string) => axisDate(value, range)}
-              />
-              <YAxis
-                dataKey="price"
-                tickLine={false}
-                axisLine={false}
-                width={64}
-                domain={['auto', 'auto']}
-                tickFormatter={(value: number) => '₹' + value}
-              />
-              <ChartTooltip
-                content={
-                  <ChartTooltipContent
-                    indicator="line"
-                    labelFormatter={(_, payload) => {
-                      const date = payload?.[0]?.payload?.date as string | undefined
-                      return date ? formatDateForIndia(date) : ''
-                    }}
-                    formatter={(value) => (
-                      <span className="font-medium tabular-nums">{rupees(Number(value))} / kg</span>
-                    )}
-                  />
-                }
-              />
-              <Area
-                dataKey="price"
-                type="monotone"
-                stroke="var(--color-price)"
-                strokeWidth={2}
-                fill="url(#fillPrice)"
-              />
-            </AreaChart>
-          </ChartContainer>
-        )}
+      <CardContent className="gap-3">
+        {summary}
+        {chartBody}
       </CardContent>
     </Card>
   )

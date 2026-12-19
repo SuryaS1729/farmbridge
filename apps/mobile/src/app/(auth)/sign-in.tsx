@@ -30,6 +30,26 @@ function formatPhone(digits: string) {
   return digits.length > 5 ? `${digits.slice(0, 5)} ${digits.slice(5)}` : digits;
 }
 
+function normalizePhoneInput(text: string, previousDigits: string) {
+  const digits = text.replace(/\D/g, "");
+  if (digits.length <= PHONE_LENGTH) return digits;
+
+  // Handle paste or OS autofill that includes an Indian country/trunk prefix (+91 / 0).
+  const isPasteOrAutofill = digits.length - previousDigits.length > 1;
+  if (isPasteOrAutofill) {
+    if (digits.startsWith("91") && digits.length === PHONE_LENGTH + 2) {
+      return digits.slice(2);
+    }
+    if (digits.startsWith("0") && digits.length === PHONE_LENGTH + 1) {
+      return digits.slice(1);
+    }
+  }
+
+  return previousDigits.length === PHONE_LENGTH
+    ? previousDigits
+    : digits.slice(0, PHONE_LENGTH);
+}
+
 export default function SignInScreen() {
   const theme = useTheme();
   const scheme = useColorScheme();
@@ -252,8 +272,7 @@ export default function SignInScreen() {
                   style={[styles.phoneInput, { color: theme.text }]}
                   value={formatPhone(phoneDigits)}
                   onChangeText={(text) => {
-                    const digits = text.replace(/\D/g, "");
-                    setPhoneDigits(digits.length > PHONE_LENGTH ? digits.slice(-PHONE_LENGTH) : digits);
+                    setPhoneDigits((prev) => normalizePhoneInput(text, prev));
                     setError(null);
                   }}
                   placeholder="98765 43210"

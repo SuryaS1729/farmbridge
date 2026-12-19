@@ -13,9 +13,28 @@
     "check-types": {
       "dependsOn": ["^check-types"]
     },
+    "test": {
+      "dependsOn": ["^build"]
+    },
     "dev": {
       "cache": false,
       "persistent": true
+    },
+    "adb:reverse": {
+      "cache": false,
+      "passThroughEnv": ["ANDROID_HOME", "ANDROID_SDK_ROOT"]
+    },
+    "android": {
+      "dependsOn": ["adb:reverse"],
+      "cache": false,
+      "persistent": true,
+      "interactive": true,
+      "passThroughEnv": [
+        "ANDROID_HOME",
+        "ANDROID_SDK_ROOT",
+        "JAVA_HOME",
+        "GRADLE_USER_HOME"
+      ]
     }
   }
 }

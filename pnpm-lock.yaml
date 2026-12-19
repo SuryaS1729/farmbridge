@@ -66,6 +66,9 @@ importers:
       drizzle-kit:
         specifier: ^0.31.11
         version: 0.31.11
+      oxlint:
+        specifier: ^1.81.0
+        version: 1.88.0
       tsx:
         specifier: ^4.23.15
         version: 4.23.15
@@ -229,6 +232,9 @@ importers:
       openapi-typescript:
         specifier: ^7.13.0
         version: 7.13.0(typescript@6.0.3)
+      oxlint:
+        specifier: ^1.81.0
+        version: 1.88.0
       typescript:
         specifier: ~6.0.3
         version: 6.0.3
